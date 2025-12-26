@@ -1,0 +1,44 @@
+2025-12-25 13:39:06 - test - INFO - 这是一条普通信息
+2025-12-25 13:39:06 - test - WARNING - 这是一条警告信息
+2025-12-25 13:39:06 - test - ERROR - 这是一条错误信息
+2025-12-25 13:39:06 - test - CRITICAL - 这是一条严重错误信息
+2025-12-25 14:14:33 - BrowserManager - ERROR - 启动浏览器失败: launch() got an unexpected keyword argument 'viewport'
+2025-12-25 14:25:54 - BrowserManager - ERROR - 启动浏览器失败: launch() got an unexpected keyword argument 'viewport'
+2025-12-25 14:27:35 - BrowserManager - ERROR - 启动浏览器失败: launch() got an unexpected keyword argument 'viewport'
+2025-12-25 14:48:28 - BrowserManager - INFO - 启动 chromium 浏览器成功
+2025-12-25 14:48:28 - BrowserManager - INFO - 创建浏览器上下文成功
+2025-12-25 14:48:28 - BrowserManager - INFO - 创建新页面成功
+2025-12-25 14:48:32 - decorators - WARNING - 函数 find_one 第 1 次执行失败，0.5 秒后重试。错误: _log() got an unexpected keyword argument 'count'
+2025-12-25 14:48:33 - decorators - WARNING - 函数 find_one 第 2 次执行失败，0.8 秒后重试。错误: _log() got an unexpected keyword argument 'count'
+2025-12-25 14:48:34 - decorators - ERROR - 函数 find_one 重试 3 次后仍然失败
+2025-12-25 14:48:34 - BrowserManager - INFO - 浏览器已停止
+2025-12-25 14:51:12 - BrowserManager - INFO - 启动 chromium 浏览器成功
+2025-12-25 14:51:12 - BrowserManager - INFO - 创建浏览器上下文成功
+2025-12-25 14:51:12 - BrowserManager - INFO - 创建新页面成功
+2025-12-25 14:51:14 - ElementFinder - WARNING - 找到多个匹配元素，使用第一个: text='百度一下'  (count=3)
+2025-12-25 14:51:14 - decorators - WARNING - 函数 find_one 第 1 次执行失败，0.5 秒后重试。错误: 元素未找到: xpath='//button[.//span[normalize-space()='百度一下']]'
+2025-12-25 14:51:14 - decorators - WARNING - 函数 find_one 第 2 次执行失败，0.8 秒后重试。错误: 元素未找到: xpath='//button[.//span[normalize-space()='百度一下']]'
+2025-12-25 14:51:15 - decorators - ERROR - 函数 find_one 重试 3 次后仍然失败
+2025-12-25 14:51:15 - BrowserManager - INFO - 浏览器已停止
+2025-12-25 15:32:30 - BrowserManager - INFO - 启动 chromium 浏览器成功
+2025-12-25 15:32:30 - BrowserManager - INFO - 创建浏览器上下文成功
+2025-12-25 15:32:30 - BrowserManager - INFO - 创建新页面成功
+2025-12-25 15:32:32 - BrowserManager - INFO - 浏览器已停止
+2025-12-26 14:36:29 - BrowserManager - INFO - 启动 chromium 浏览器成功
+2025-12-26 14:36:29 - BrowserManager - INFO - 创建浏览器上下文成功
+2025-12-26 14:36:29 - BrowserManager - INFO - 创建新页面成功
+2025-12-26 14:36:32 - BrowserManager - INFO - 浏览器已停止
+2025-12-26 14:48:03 - BrowserManager - INFO - 启动 chromium 浏览器成功
+2025-12-26 14:48:03 - BrowserManager - INFO - 浏览器已停止
+2025-12-26 14:48:31 - BrowserManager - INFO - 启动 chromium 浏览器成功
+2025-12-26 14:48:31 - BrowserManager - INFO - 创建浏览器上下文成功
+2025-12-26 14:48:32 - BrowserManager - INFO - 创建新页面成功
+2025-12-26 14:48:32 - BrowserManager - INFO - 浏览器已停止
+2025-12-26 14:59:55 - BrowserManager - INFO - 启动 chromium 浏览器成功
+2025-12-26 14:59:55 - BrowserManager - INFO - 创建浏览器上下文成功
+2025-12-26 14:59:55 - BrowserManager - INFO - 创建新页面成功
+2025-12-26 14:59:55 - BrowserManager - INFO - 浏览器已停止
+2025-12-26 16:54:55 - BrowserManager - INFO - 启动 chromium 浏览器成功
+2025-12-26 16:54:55 - BrowserManager - INFO - 创建浏览器上下文成功
+2025-12-26 16:54:55 - BrowserManager - INFO - 创建新页面成功
+2025-12-26 16:54:56 - BrowserManager - INFO - 浏览器已停止
