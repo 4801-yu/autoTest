@@ -6,8 +6,8 @@ from typing import Optional, Union, List, Dict, Any
 from playwright.sync_api import Page, Locator, Mouse
 
 from config.settings import settings
+from utils.element.element_finder import ElementFinder
 from utils.logger import get_logger
-from .element_finder import ElementFinder
 
 logger = get_logger("ElementActions")
 
@@ -569,7 +569,7 @@ if __name__ == "__main__":
     from utils.browser.browser_manager import SyncBrowserManager
 
     print("测试元素操作工具...")
-    with SyncBrowserManager(headless=True) as manager:
+    with SyncBrowserManager(headless=False) as manager:
         page = manager.new_page()
         actions = ElementActions(page)
 

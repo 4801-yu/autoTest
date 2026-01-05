@@ -367,7 +367,7 @@ browser_manager = BrowserManager()
 if __name__ == "__main__":
     # 测试同步模式
     print("测试同步浏览器管理器...")
-    with SyncBrowserManager(headless=True) as manager:
+    with SyncBrowserManager(headless=False) as manager:
         page = manager.new_page()
         page.goto("https://www.baidu.com")
         print(f"页面标题: {page.title()}")

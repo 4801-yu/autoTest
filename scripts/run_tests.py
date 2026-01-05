@@ -44,9 +44,12 @@ def run_tests(test_paths: List[str] = None,
         "pytest",
         "-v",
         f"--env={env}",
-        f"--workers={workers}",
         f"--retry={retry}",
     ]
+    
+    # 添加并行参数（pytest-xdist使用-n）
+    if workers > 1:
+        cmd.append(f"-n={workers}")
 
     if headless:
         cmd.append("--headless")

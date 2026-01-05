@@ -141,5 +141,27 @@ class DataConfig:
         target_datetime = datetime.now() + timedelta(days=days_offset)
         return target_datetime.strftime(datetime_format)
 
+    @staticmethod
+    def generate_random_email() -> str:
+        """生成随机邮箱"""
+        import string
+        rules = DataConfig.FIELD_RULES.get("email", {})
+        domains = rules.get("domains", ["test.com", "example.com"])
+        prefix_length = rules.get("prefix_length", 6)
+        prefix = ''.join(random.choice(string.ascii_lowercase + string.digits) for _ in range(prefix_length))
+        domain = random.choice(domains)
+        return f"{prefix}@{domain}"
+
+    @staticmethod
+    def generate_random_phone() -> str:
+        """生成随机手机号"""
+        rules = DataConfig.FIELD_RULES.get("phone", {})
+        prefix = rules.get("prefix", "1")
+        middle_range = rules.get("middle_range", [300, 999])
+        suffix_length = rules.get("suffix_length", 8)
+        middle = str(random.randint(middle_range[0], middle_range[1]))
+        suffix = ''.join(str(random.randint(0, 9)) for _ in range(suffix_length))
+        return f"{prefix}{middle}{suffix}"
+
 
 data_config = DataConfig()

@@ -6,7 +6,7 @@ import string
 from typing import Dict, Tuple, Optional, Any, List
 from playwright.sync_api import Page, Locator
 
-from utils.crud import BaseCRUDTester
+from .base_tester import BaseCRUDTester
 from utils.element.element_finder import ElementFinder
 from utils.logger import get_logger
 from config.test_config import test_config

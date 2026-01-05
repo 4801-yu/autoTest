@@ -7,7 +7,7 @@ from playwright.sync_api import Page, BrowserContext
 from config.settings import settings
 from config.test_config import test_config
 from utils.browser.browser_manager import SyncBrowserManager
-from utils.element_finder import create_element_finder
+from utils.element.element_finder import create_element_finder, ElementFinder
 from utils.logger import get_logger
 
 logger = get_logger("conftest")

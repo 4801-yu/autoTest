@@ -29,7 +29,7 @@ class Settings:
             "slow_mo": int(os.getenv("SLOW_MO", "0")),
             "viewport": {"width": 1920, "height": 1080},
             "timeout": 30000,
-            "downloads_path": str("C:\export-test"),
+            "downloads_path": str("C:\\export-test")
         }
 
         # 测试配置

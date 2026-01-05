@@ -9,13 +9,11 @@ from datetime import datetime
 from playwright.sync_api import Page, Locator
 
 from config.settings import settings
-from utils.element.element_finder import ElementFinder
-
-from utils.element.element_finder import create_element_finder
+from utils.element.element_finder import ElementFinder, create_element_finder
 from utils.logger import get_logger
 from config.data_config import data_config
 from config.test_config import test_config
-from utils.crud.base_tester import BaseCRUDTester
+from .base_tester import BaseCRUDTester
 
 logger = get_logger("CreateTester")
 
@@ -571,13 +569,13 @@ if __name__ == "__main__":
     print("测试创建测试器...")
     with SyncBrowserManager(headless=False) as manager:
         page = manager.new_page()
-    page.goto(settings.BASE_URL + "/base/basic-data/material")
-    page.wait_for_timeout(60000)
-    finder = create_element_finder(page)
-    tester = CreateTester(page, finder)
+        page.goto(settings.front_end_url + "/base/basic-data/material")
+        page.wait_for_timeout(60000)
+        finder = create_element_finder(page)
+        tester = CreateTester(page, finder)
 
-    # 注意：这里需要一个实际的测试页面来测试创建功能
-    # 以下只是一个示例，实际使用时需要根据具体页面调整
-    print("创建测试器初始化完成")
+        # 注意：这里需要一个实际的测试页面来测试创建功能
+        # 以下只是一个示例，实际使用时需要根据具体页面调整
+        print("创建测试器初始化完成")
 
-print("测试完成")
+    print("测试完成")

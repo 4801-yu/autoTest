@@ -42,3 +42,31 @@
 2025-12-26 16:54:55 - BrowserManager - INFO - 创建浏览器上下文成功
 2025-12-26 16:54:55 - BrowserManager - INFO - 创建新页面成功
 2025-12-26 16:54:56 - BrowserManager - INFO - 浏览器已停止
+2025-12-29 10:27:04 - RunTests - INFO - 运行测试命令: pytest -v --env=dev --workers=4 --retry=2 --headless --html C:\pyProjects\autoTest\reports\html_reports\report_20251229_102704.html --self-contained-html tests/
+2025-12-29 10:27:35 - RunTests - INFO - 运行测试命令: pytest -v --env=dev --workers=4 --retry=2 --headless --html C:\pyProjects\autoTest\reports\html_reports\report_20251229_102735.html --self-contained-html tests/
+2025-12-29 10:27:59 - RunTests - INFO - 运行测试命令: pytest -v --env=dev --workers=4 --retry=2 --headless --html C:\pyProjects\autoTest\reports\html_reports\report_20251229_102759.html --self-contained-html tests/
+2025-12-29 10:28:11 - RunTests - INFO - 运行测试命令: pytest -v --env=dev --workers=4 --retry=2 --headless --html C:\pyProjects\autoTest\reports\html_reports\report_20251229_102811.html --self-contained-html tests/
+2025-12-29 10:34:52 - BrowserManager - INFO - 启动 chromium 浏览器成功
+2025-12-29 10:34:52 - BrowserManager - INFO - 创建浏览器上下文成功
+2025-12-29 10:34:52 - BrowserManager - INFO - 创建新页面成功
+2025-12-29 10:34:53 - BrowserManager - INFO - 浏览器已停止
+2025-12-29 10:35:15 - BrowserManager - INFO - 启动 chromium 浏览器成功
+2025-12-29 10:35:15 - BrowserManager - INFO - 创建浏览器上下文成功
+2025-12-29 10:35:16 - BrowserManager - INFO - 创建新页面成功
+2025-12-29 10:35:16 - BrowserManager - INFO - 浏览器已停止
+2025-12-29 10:35:22 - BrowserManager - INFO - 启动 chromium 浏览器成功
+2025-12-29 10:35:22 - BrowserManager - INFO - 创建浏览器上下文成功
+2025-12-29 10:35:22 - BrowserManager - INFO - 创建新页面成功
+2025-12-29 10:35:23 - BrowserManager - INFO - 浏览器已停止
+2026-01-04 17:59:09 - BrowserManager - INFO - 启动 chromium 浏览器成功
+2026-01-04 17:59:09 - BrowserManager - INFO - 创建浏览器上下文成功
+2026-01-04 17:59:09 - BrowserManager - INFO - 创建新页面成功
+2026-01-04 17:59:41 - BrowserManager - INFO - 浏览器已停止
+2026-01-04 18:00:30 - BrowserManager - INFO - 启动 chromium 浏览器成功
+2026-01-04 18:00:30 - BrowserManager - INFO - 创建浏览器上下文成功
+2026-01-04 18:00:30 - BrowserManager - INFO - 创建新页面成功
+2026-01-04 18:01:02 - BrowserManager - INFO - 浏览器已停止
+2026-01-04 18:01:23 - BrowserManager - INFO - 启动 chromium 浏览器成功
+2026-01-04 18:01:23 - BrowserManager - INFO - 创建浏览器上下文成功
+2026-01-04 18:01:23 - BrowserManager - INFO - 创建新页面成功
+2026-01-04 18:01:55 - BrowserManager - INFO - 浏览器已停止

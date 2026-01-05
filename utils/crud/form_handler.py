@@ -1,22 +1,19 @@
 """
-表单处理器 - 处理表单的智能填充和验证
+表单处理器 - 智能处理各种表单元素
 """
 import re
-import random
-import string
-from typing import Dict, List, Optional, Any, Tuple
-from datetime import datetime, timedelta
+import time
+from typing import Dict, List, Optional, Tuple, Any, Union
 from playwright.sync_api import Page, Locator
 from utils.element.element_finder import ElementFinder
 from utils.logger import get_logger
-from config.data_config import data_config
 from config.element_config import element_config
+from config.data_config import data_config
 
 logger = get_logger("FormHandler")
 
-
 class FormHandler:
-    """表单处理器 - 智能处理表单操作"""
+    """表单处理器 - 智能处理各种表单元素"""
 
     def __init__(self, page: Page, finder: ElementFinder):
         """
@@ -28,515 +25,790 @@ class FormHandler:
         """
         self.page = page
         self.finder = finder
-        self.filled_data = {}
 
-    def fill_form_smartly(self, form_container: Optional[Locator] = None) -> Dict[str, str]:
+    def fill_form(self, form_data: Dict[str, Any],
+                  container: Locator = None) -> Dict[str, Any]:
         """
         智能填充表单
 
         Args:
-            form_container: 表单容器，如果为None则在整个页面查找
+            form_data: 表单数据字典
+            container: 表单容器，None表示整个页面
+
+        Returns:
+            实际填充的数据字典
+        """
+        if container is None:
+            container = self.page
+
+        filled_data = {}
+
+        try:
+            # 获取所有表单项
+            form_items = self._get_form_items(container)
+            logger.info(f"找到 {len(form_items)} 个表单项")
+
+            # 按顺序填充每个字段
+            for field_name, field_value in form_data.items():
+                try:
+                    # 查找对应的表单项
+                    form_item = self._find_form_item_by_label(form_items, field_name)
+                    if not form_item:
+                        logger.warning(f"未找到表单项: {field_name}")
+                        continue
+
+                    # 填充表单项
+                    success, actual_value = self._fill_form_item(form_item, field_value)
+                    if success:
+                        filled_data[field_name] = actual_value
+                        logger.debug(f"成功填充字段: {field_name} = {actual_value}")
+                    else:
+                        logger.warning(f"填充字段失败: {field_name}")
+
+                except Exception as e:
+                    logger.error(f"处理字段 {field_name} 异常: {e}")
+                    continue
+
+            # 如果表单数据中有但未找到的字段，尝试通过placeholder查找
+            remaining_fields = set(form_data.keys()) - set(filled_data.keys())
+            if remaining_fields:
+                logger.info(f"尝试通过placeholder查找剩余字段: {remaining_fields}")
+                for field_name in remaining_fields:
+                    try:
+                        field_value = form_data[field_name]
+                        # 通过placeholder查找输入框
+                        input_el = self._find_input_by_placeholder(container, field_name)
+                        if input_el:
+                            input_el.fill(str(field_value))
+                            filled_data[field_name] = field_value
+                            logger.debug(f"通过placeholder填充: {field_name}")
+                    except Exception as e:
+                        logger.debug(f"通过placeholder填充失败: {field_name}, {e}")
+
+            logger.info(f"成功填充 {len(filled_data)}/{len(form_data)} 个字段")
+            return filled_data
+
+        except Exception as e:
+            logger.error(f"填充表单异常: {e}")
+            return filled_data
+
+    def fill_form_smart(self, container: Locator = None) -> Dict[str, Any]:
+        """
+        智能填充表单（自动识别字段并生成数据）
+
+        Args:
+            container: 表单容器
 
         Returns:
             填充的数据字典
         """
-        self.filled_data = {}
+        if container is None:
+            container = self.page
+
+        filled_data = {}
 
         try:
-            container = form_container or self.page
-
-            # 查找表单区域
-            form_selectors = [
-                ".el-form",
-                "form",
-                ".ant-form",
-                ".dialog-form",
-            ]
-
-            form = None
-            for selector in form_selectors:
-                form_elements = container.locator(selector).all()
-                for form_el in form_elements:
-                    if form_el.is_visible():
-                        form = form_el
-                        break
-                if form:
-                    break
-
-            if not form:
-                logger.warning("未找到表单区域")
-                return self.filled_data
-
-            # 查找所有表单项
-            form_items = form.locator(".el-form-item").all()
-            if not form_items:
-                # 尝试其他表单项选择器
-                form_items = form.locator(".ant-form-item").all()
-
-            logger.info(f"找到 {len(form_items)} 个表单项")
+            # 获取所有表单项
+            form_items = self._get_form_items(container)
 
             for item in form_items:
                 if not item.is_visible():
                     continue
 
                 try:
-                    # 处理表单项
-                    result = self._process_form_item(item)
-                    if result:
-                        field_name, field_value = result
-                        self.filled_data[field_name] = field_value
+                    # 获取字段标签
+                    label = self._get_form_item_label(item)
+                    if not label:
+                        continue
+
+                    # 生成合适的测试数据
+                    test_value = self._generate_smart_data(label)
+                    if not test_value:
+                        continue
+
+                    # 填充字段
+                    success, actual_value = self._fill_form_item(item, test_value)
+                    if success:
+                        filled_data[label] = actual_value
+                        logger.debug(f"智能填充: {label} = {actual_value}")
+
                 except Exception as e:
-                    logger.debug(f"处理表单项出错: {e}")
+                    logger.debug(f"智能填充字段异常: {e}")
                     continue
 
-            logger.info(f"成功填充 {len(self.filled_data)} 个字段")
+            logger.info(f"智能填充了 {len(filled_data)} 个字段")
+            return filled_data
 
         except Exception as e:
             logger.error(f"智能填充表单异常: {e}")
+            return filled_data
 
-        return self.filled_data
+    def get_form_data(self, container: Locator = None) -> Dict[str, Any]:
+        """
+        获取表单当前数据
 
-    def _process_form_item(self, form_item: Locator) -> Optional[Tuple[str, str]]:
-        """处理单个表单项"""
+        Args:
+            container: 表单容器
+
+        Returns:
+            表单数据字典
+        """
+        if container is None:
+            container = self.page
+
+        form_data = {}
+
         try:
-            # 获取字段标签
-            label = self._get_field_label(form_item)
-            if not label:
-                return None
+            # 获取所有表单项
+            form_items = self._get_form_items(container)
 
-            # 获取字段内容区域
-            content = self._get_field_content(form_item)
-            if not content:
-                return None
+            for item in form_items:
+                if not item.is_visible():
+                    continue
 
-            # 根据字段类型生成测试数据
-            field_type = self._detect_field_type(content, label)
-            field_value = self._generate_field_value(field_type, label)
+                try:
+                    # 获取字段标签
+                    label = self._get_form_item_label(item)
+                    if not label:
+                        continue
 
-            if not field_value:
-                return None
+                    # 获取字段值
+                    value = self._get_form_item_value(item)
+                    if value is not None:
+                        form_data[label] = value
 
-            # 填充字段
-            fill_success = self._fill_field(content, field_type, field_value)
-            if not fill_success:
-                return None
+                except Exception as e:
+                    logger.debug(f"获取字段值异常: {e}")
+                    continue
 
-            return label, field_value
+            return form_data
 
         except Exception as e:
-            logger.debug(f"处理表单项失败: {e}")
-            return None
+            logger.error(f"获取表单数据异常: {e}")
+            return form_data
 
-    def _get_field_label(self, form_item: Locator) -> Optional[str]:
-        """获取字段标签"""
+    def _get_form_items(self, container: Locator) -> List[Locator]:
+        """获取所有表单项"""
+        form_items = []
+
         try:
-            # Element UI
+            # Element UI 表单
+            element_items = container.locator(".el-form-item").all()
+            if element_items:
+                form_items.extend([item for item in element_items if item.is_visible()])
+
+            # 其他常见表单结构
+            other_selectors = [
+                ".ant-form-item",
+                ".form-group",
+                ".field",
+                "label + input",
+                "label + select",
+                "label + textarea",
+            ]
+
+            for selector in other_selectors:
+                try:
+                    items = container.locator(selector).all()
+                    visible_items = [item for item in items if item.is_visible()]
+                    if visible_items:
+                        form_items.extend(visible_items)
+                except:
+                    continue
+
+        except Exception as e:
+            logger.debug(f"获取表单项失败: {e}")
+
+        return form_items
+
+    def _get_form_item_label(self, form_item: Locator) -> Optional[str]:
+        """获取表单项标签"""
+        try:
+            # Element UI 标签
             label_el = form_item.locator(".el-form-item__label").first
             if label_el.count() > 0:
-                label_text = label_el.inner_text().strip().rstrip("*:：")
+                label_text = label_el.inner_text().strip().rstrip(":：*")
                 if label_text:
                     return label_text
 
-            # Ant Design
-            label_el = form_item.locator(".ant-form-item-label").first
+            # 普通label标签
+            label_el = form_item.locator("label").first
             if label_el.count() > 0:
-                label_text = label_el.inner_text().strip().rstrip("*:：")
+                label_text = label_el.inner_text().strip().rstrip(":：*")
                 if label_text:
                     return label_text
 
             # 通过相邻文本查找
-            label_text = form_item.inner_text().split("\n")[0].strip()
-            if label_text and len(label_text) < 20:  # 假设标签不会太长
-                return label_text
+            text_nodes = form_item.evaluate("""
+                (element) => {
+                    const texts = [];
+                    const walker = document.createTreeWalker(
+                        element,
+                        NodeFilter.SHOW_TEXT,
+                        null,
+                        false
+                    );
+                    let node;
+                    while (node = walker.nextNode()) {
+                        if (node.textContent.trim()) {
+                            texts.push(node.textContent.trim());
+                        }
+                    }
+                    return texts;
+                }
+            """)
+
+            if text_nodes:
+                # 取第一个非空的文本节点
+                for text in text_nodes:
+                    clean_text = text.strip().rstrip(":：*")
+                    if clean_text and len(clean_text) < 20:  # 标签通常不会太长
+                        return clean_text
 
             return None
 
         except Exception as e:
-            logger.debug(f"获取字段标签失败: {e}")
+            logger.debug(f"获取表单项标签失败: {e}")
             return None
 
-    def _get_field_content(self, form_item: Locator) -> Optional[Locator]:
-        """获取字段内容区域"""
-        try:
-            # Element UI
-            content = form_item.locator(".el-form-item__content").first
-            if content.count() > 0:
-                return content
-
-            # Ant Design
-            content = form_item.locator(".ant-form-item-control").first
-            if content.count() > 0:
-                return content
-
-            # 如果没有找到特定选择器，返回整个表单项
-            return form_item
-
-        except Exception as e:
-            logger.debug(f"获取字段内容失败: {e}")
-            return None
-
-    def _detect_field_type(self, content: Locator, label: str) -> str:
-        """检测字段类型"""
+    def _find_form_item_by_label(self, form_items: List[Locator],
+                                label: str) -> Optional[Locator]:
+        """根据标签查找表单项"""
         label_lower = label.lower()
 
-        # 检查是否是下拉框
-        if content.locator(".el-select").count() > 0:
-            return "select"
+        for item in form_items:
+            if not item.is_visible():
+                continue
 
-        # 检查是否是日期选择器
-        if content.locator(".el-date-editor").count() > 0:
-            return "date"
+            try:
+                item_label = self._get_form_item_label(item)
+                if item_label and label_lower in item_label.lower():
+                    return item
+            except:
+                continue
 
-        # 检查是否是单选框
-        if content.locator(".el-radio, .el-radio-button").count() > 0:
-            return "radio"
+        return None
 
-        # 检查是否是复选框
-        if content.locator(".el-checkbox").count() > 0:
-            return "checkbox"
+    def _find_input_by_placeholder(self, container: Locator,
+                                  placeholder: str) -> Optional[Locator]:
+        """根据placeholder查找输入框"""
+        placeholder_lower = placeholder.lower()
 
-        # 检查是否是Switch开关
-        if content.locator(".el-switch").count() > 0:
-            return "switch"
-
-        # 检查是否是级联选择器
-        if content.locator(".el-cascader").count() > 0:
-            return "cascader"
-
-        # 检查是否是文本域
-        if content.locator("textarea").count() > 0:
-            return "textarea"
-
-        # 检查是否是输入框
-        if content.locator("input").count() > 0:
-            input_el = content.locator("input").first
-            input_type = input_el.get_attribute("type") or "text"
-
-            if input_type == "number":
-                return "number"
-            elif input_type == "email":
-                return "email"
-            elif input_type == "tel" or "phone" in label_lower:
-                return "phone"
-            else:
-                return "text"
-
-        # 根据标签关键词判断
-        field_keywords = element_config.FIELD_KEYWORDS
-        for field_type, keywords in field_keywords.items():
-            for keyword in keywords:
-                if keyword in label_lower:
-                    return field_type
-
-        return "text"
-
-    def _generate_field_value(self, field_type: str, label: str) -> Optional[str]:
-        """生成字段值"""
         try:
-            if field_type == "email":
-                return self._generate_email()
-            elif field_type == "phone":
-                return self._generate_phone()
-            elif field_type == "name":
-                return self._generate_name(label)
-            elif field_type == "code":
-                return self._generate_code(label)
-            elif field_type == "amount":
-                return self._generate_amount()
-            elif field_type == "date":
-                return self._generate_date()
-            elif field_type == "address":
-                return self._generate_address()
-            elif field_type == "quantity":
-                return self._generate_quantity()
-            elif field_type == "remark":
-                return self._generate_remark()
-            elif field_type == "number":
-                return str(random.randint(1, 100))
-            elif field_type == "text":
-                return self._generate_text(label)
-            elif field_type in ["select", "radio", "checkbox", "switch", "cascader"]:
-                # 这些类型不需要生成值，操作时会选择选项
-                return None
-            else:
-                return self._generate_text(label)
+            # 查找所有输入框
+            inputs = container.locator("input, textarea, select").all()
+
+            for input_el in inputs:
+                if not input_el.is_visible():
+                    continue
+
+                # 获取placeholder属性
+                placeholder_attr = input_el.get_attribute("placeholder") or ""
+                if placeholder_lower in placeholder_attr.lower():
+                    return input_el
+
+                # 获取其他属性
+                other_attrs = ["name", "id", "data-test", "data-id"]
+                for attr in other_attrs:
+                    attr_value = input_el.get_attribute(attr) or ""
+                    if placeholder_lower in attr_value.lower():
+                        return input_el
 
         except Exception as e:
-            logger.debug(f"生成字段值失败: {e}")
-            return None
+            logger.debug(f"通过placeholder查找输入框失败: {e}")
 
-    def _generate_email(self) -> str:
-        """生成邮箱"""
-        username = ''.join(random.choices(string.ascii_lowercase + string.digits, k=8))
-        domain = random.choice(["test.com", "example.com", "demo.com"])
-        return f"{username}@{domain}"
+        return None
 
-    def _generate_phone(self) -> str:
-        """生成手机号"""
-        prefix = "1"
-        middle = random.randint(300, 999)
-        suffix = ''.join([str(random.randint(0, 9)) for _ in range(8)])
-        return f"{prefix}{middle}{suffix}"
-
-    def _generate_name(self, label: str) -> str:
-        """生成名称"""
-        prefixes = ["测试", "Demo", "Example", "示例"]
-        prefix = random.choice(prefixes)
-        suffix = ''.join(random.choices(string.ascii_letters + string.digits, k=4))
-        return f"{prefix}{label}{suffix}"
-
-    def _generate_code(self, label: str) -> str:
-        """生成编码"""
-        prefix = ''.join(random.choices(string.ascii_uppercase, k=2))
-        suffix = ''.join(random.choices(string.ascii_uppercase + string.digits, k=6))
-        return f"{prefix}_{suffix}"
-
-    def _generate_amount(self) -> str:
-        """生成金额"""
-        amount = random.uniform(1, 10000)
-        return f"{amount:.2f}"
-
-    def _generate_date(self) -> str:
-        """生成日期"""
-        days_offset = random.randint(-365, 365)
-        target_date = datetime.now() + timedelta(days=days_offset)
-        return target_date.strftime("%Y-%m-%d")
-
-    def _generate_address(self) -> str:
-        """生成地址"""
-        cities = ["北京", "上海", "广州", "深圳", "杭州", "成都", "武汉", "南京"]
-        city = random.choice(cities)
-        street = random.choice(["中山路", "人民路", "解放路", "建设路", "公园路"])
-        number = random.randint(1, 999)
-        return f"{city}市{street}{number}号"
-
-    def _generate_quantity(self) -> str:
-        """生成数量"""
-        return str(random.randint(1, 100))
-
-    def _generate_remark(self) -> str:
-        """生成备注"""
-        remarks = [
-            "自动化测试数据",
-            "测试备注信息",
-            "仅供测试使用",
-            "测试数据请忽略",
-            "自动化创建",
-        ]
-        return random.choice(remarks)
-
-    def _generate_text(self, label: str) -> str:
-        """生成文本"""
-        return f"测试{label}{random.randint(1, 1000)}"
-
-    def _fill_field(self, content: Locator, field_type: str, field_value: str) -> bool:
-        """填充字段"""
+    def _fill_form_item(self, form_item: Locator, value: Any) -> Tuple[bool, Any]:
+        """填充单个表单项"""
         try:
-            if field_type == "select":
-                return self._fill_select_field(content)
-            elif field_type == "date":
-                return self._fill_date_field(content, field_value)
-            elif field_type == "radio":
-                return self._fill_radio_field(content)
-            elif field_type == "checkbox":
-                return self._fill_checkbox_field(content)
-            elif field_type == "switch":
-                return self._fill_switch_field(content)
-            elif field_type == "cascader":
-                return self._fill_cascader_field(content)
-            elif field_type == "textarea":
-                return self._fill_textarea_field(content, field_value)
+            # 检查字段类型并填充
+            actual_value = None
+
+            # 1. 检查是否是下拉框
+            if form_item.locator(".el-select").count() > 0:
+                actual_value = self._fill_select_field(form_item, value)
+
+            # 2. 检查是否是日期选择器
+            elif form_item.locator(".el-date-editor").count() > 0:
+                actual_value = self._fill_date_field(form_item, value)
+
+            # 3. 检查是否是单选框组
+            elif form_item.locator(".el-radio-group, .el-radio-button-group").count() > 0:
+                actual_value = self._fill_radio_group(form_item, value)
+
+            # 4. 检查是否是复选框组
+            elif form_item.locator(".el-checkbox-group, .el-checkbox-button-group").count() > 0:
+                actual_value = self._fill_checkbox_group(form_item, value)
+
+            # 5. 检查是否是Switch开关
+            elif form_item.locator(".el-switch").count() > 0:
+                actual_value = self._fill_switch_field(form_item, value)
+
+            # 6. 检查是否是级联选择器
+            elif form_item.locator(".el-cascader").count() > 0:
+                actual_value = self._fill_cascader_field(form_item, value)
+
+            # 7. 检查是否是数字输入框
+            elif form_item.locator(".el-input-number").count() > 0:
+                actual_value = self._fill_number_field(form_item, value)
+
+            # 8. 默认处理输入框
             else:
-                return self._fill_input_field(content, field_value)
+                actual_value = self._fill_input_field(form_item, value)
+
+            if actual_value is not None:
+                return True, actual_value
+            else:
+                return False, None
 
         except Exception as e:
-            logger.debug(f"填充字段失败: {e}")
-            return False
+            logger.error(f"填充表单项异常: {e}")
+            return False, None
 
-    def _fill_select_field(self, content: Locator) -> bool:
+    def _fill_select_field(self, form_item: Locator, value: Any) -> Optional[str]:
         """填充下拉框字段"""
         try:
-            select_el = content.locator(".el-select").first
+            select_el = form_item.locator(".el-select").first
             if not select_el.is_visible():
-                return False
+                return None
 
             # 检查是否禁用
             select_class = select_el.get_attribute("class") or ""
             if "is-disabled" in select_class:
-                return False
+                return None
 
             # 点击下拉框
             select_el.click()
-            self.page.wait_for_timeout(100)
+            time.sleep(0.1)
 
             # 查找下拉菜单
             dropdown = self.page.locator(".el-select-dropdown:visible").last
-            options = dropdown.locator(".el-select-dropdown__item:visible").all()
+            if dropdown.count() == 0:
+                return None
 
-            # 选择第一个可用的选项
+            # 查找选项
+            options = dropdown.locator(".el-select-dropdown__item").all()
+
+            # 尝试匹配值
+            value_str = str(value).lower()
             for option in options:
-                option_class = option.get_attribute("class") or ""
-                if "is-disabled" not in option_class:
-                    option.click()
-                    self.page.wait_for_timeout(50)
-                    return True
+                if not option.is_visible():
+                    continue
 
-            return False
+                option_text = option.inner_text().strip().lower()
+                option_class = option.get_attribute("class") or ""
+
+                if "is-disabled" not in option_class and value_str in option_text:
+                    option.click()
+                    time.sleep(0.05)
+                    return option_text
+
+            # 如果没有匹配，选择第一个可用的选项
+            for option in options:
+                if option.is_visible():
+                    option_class = option.get_attribute("class") or ""
+                    if "is-disabled" not in option_class:
+                        option_text = option.inner_text().strip()
+                        option.click()
+                        time.sleep(0.05)
+                        return option_text
+
+            return None
 
         except Exception as e:
-            logger.debug(f"填充下拉框字段失败: {e}")
-            return False
+            logger.debug(f"填充下拉框失败: {e}")
+            return None
 
-    def _fill_date_field(self, content: Locator, field_value: str) -> bool:
+    def _fill_date_field(self, form_item: Locator, value: Any) -> Optional[str]:
         """填充日期字段"""
         try:
-            date_el = content.locator(".el-date-editor").first
+            date_el = form_item.locator(".el-date-editor").first
             if not date_el.is_visible():
-                return False
+                return None
 
             date_input = date_el.locator("input").first
             if not date_input.is_visible():
-                return False
+                return None
 
             # 检查是否禁用
             disabled = date_input.get_attribute("disabled")
             if disabled is not None:
-                return False
+                return None
 
-            # 填充日期
-            date_input.fill(field_value)
+            # 格式化日期值
+            date_str = str(value)
+
+            # 清空并填充
+            date_input.fill("")
+            date_input.fill(date_str)
             date_input.press("Enter")
-            self.page.wait_for_timeout(50)
-            return True
+            time.sleep(0.05)
+
+            return date_str
 
         except Exception as e:
             logger.debug(f"填充日期字段失败: {e}")
-            return False
+            return None
 
-    def _fill_radio_field(self, content: Locator) -> bool:
-        """填充单选框字段"""
+    def _fill_radio_group(self, form_item: Locator, value: Any) -> Optional[str]:
+        """填充单选框组"""
         try:
-            radio_els = content.locator(".el-radio, .el-radio-button").all()
-            if not radio_els:
-                return False
+            radio_group = form_item.locator(".el-radio-group, .el-radio-button-group").first
+            if not radio_group.is_visible():
+                return None
 
-            # 选择第一个可用的
-            for radio in radio_els:
+            # 获取所有单选框
+            radios = radio_group.locator(".el-radio, .el-radio-button").all()
+            if not radios:
+                return None
+
+            value_str = str(value).lower()
+
+            # 尝试匹配值
+            for radio in radios:
+                if not radio.is_visible():
+                    continue
+
+                radio_class = radio.get_attribute("class") or ""
+                if "is-disabled" in radio_class:
+                    continue
+
+                # 获取单选框文本
+                radio_text_el = radio.locator(".el-radio__label, .el-radio-button__inner").first
+                if radio_text_el.count() > 0:
+                    radio_text = radio_text_el.inner_text().strip().lower()
+                    if value_str in radio_text:
+                        radio.click()
+                        time.sleep(0.05)
+                        return radio_text
+
+            # 选择第一个可用的单选框
+            for radio in radios:
                 if radio.is_visible():
                     radio_class = radio.get_attribute("class") or ""
                     if "is-disabled" not in radio_class:
+                        radio_text_el = radio.locator(".el-radio__label, .el-radio-button__inner").first
+                        radio_text = radio_text_el.inner_text().strip() if radio_text_el.count() > 0 else ""
                         radio.click()
-                        return True
+                        time.sleep(0.05)
+                        return radio_text
 
-            return False
+            return None
 
         except Exception as e:
-            logger.debug(f"填充单选框字段失败: {e}")
-            return False
+            logger.debug(f"填充单选框组失败: {e}")
+            return None
 
-    def _fill_checkbox_field(self, content: Locator) -> bool:
-        """填充复选框字段"""
+    def _fill_checkbox_group(self, form_item: Locator, value: Any) -> Optional[List[str]]:
+        """填充复选框组"""
         try:
-            checkbox_els = content.locator(".el-checkbox").all()
-            if not checkbox_els:
-                return False
+            checkbox_group = form_item.locator(".el-checkbox-group, .el-checkbox-button-group").first
+            if not checkbox_group.is_visible():
+                return None
 
-            # 选择第一个可用的
-            for checkbox in checkbox_els:
-                if checkbox.is_visible():
-                    checkbox_class = checkbox.get_attribute("class") or ""
-                    if "is-disabled" not in checkbox_class:
-                        checkbox.click()
-                        return True
+            # 获取所有复选框
+            checkboxes = checkbox_group.locator(".el-checkbox, .el-checkbox-button").all()
+            if not checkboxes:
+                return None
 
-            return False
+            selected_values = []
+
+            # 如果value是列表，选择多个；否则选择第一个
+            if isinstance(value, list):
+                for val in value:
+                    val_str = str(val).lower()
+                    for checkbox in checkboxes:
+                        if not checkbox.is_visible():
+                            continue
+
+                        checkbox_class = checkbox.get_attribute("class") or ""
+                        if "is-disabled" in checkbox_class:
+                            continue
+
+                        # 获取复选框文本
+                        checkbox_text_el = checkbox.locator(".el-checkbox__label, .el-checkbox-button__inner").first
+                        if checkbox_text_el.count() > 0:
+                            checkbox_text = checkbox_text_el.inner_text().strip().lower()
+                            if val_str in checkbox_text and "is-checked" not in checkbox_class:
+                                checkbox.click()
+                                time.sleep(0.05)
+                                selected_values.append(checkbox_text)
+            else:
+                # 选择第一个可用的复选框
+                for checkbox in checkboxes:
+                    if checkbox.is_visible():
+                        checkbox_class = checkbox.get_attribute("class") or ""
+                        if "is-disabled" not in checkbox_class and "is-checked" not in checkbox_class:
+                            checkbox_text_el = checkbox.locator(".el-checkbox__label, .el-checkbox-button__inner").first
+                            checkbox_text = checkbox_text_el.inner_text().strip() if checkbox_text_el.count() > 0 else ""
+                            checkbox.click()
+                            time.sleep(0.05)
+                            selected_values.append(checkbox_text)
+                            break
+
+            return selected_values if selected_values else None
 
         except Exception as e:
-            logger.debug(f"填充复选框字段失败: {e}")
-            return False
+            logger.debug(f"填充复选框组失败: {e}")
+            return None
 
-    def _fill_switch_field(self, content: Locator) -> bool:
+    def _fill_switch_field(self, form_item: Locator, value: Any) -> Optional[bool]:
         """填充Switch开关字段"""
         try:
-            switch_el = content.locator(".el-switch").first
+            switch_el = form_item.locator(".el-switch").first
             if not switch_el.is_visible():
-                return False
+                return None
 
             switch_class = switch_el.get_attribute("class") or ""
             if "is-disabled" in switch_class:
-                return False
+                return None
 
-            switch_el.click()
-            return True
+            # 获取当前状态
+            is_checked = "is-checked" in switch_class
+
+            # 根据value决定是否切换
+            value_bool = bool(value)
+            if value_bool != is_checked:
+                switch_el.click()
+                time.sleep(0.05)
+                return value_bool
+            else:
+                return is_checked
 
         except Exception as e:
             logger.debug(f"填充Switch字段失败: {e}")
-            return False
+            return None
 
-    def _fill_cascader_field(self, content: Locator) -> bool:
+    def _fill_cascader_field(self, form_item: Locator, value: Any) -> Optional[List[str]]:
         """填充级联选择器字段"""
         try:
-            cascader_el = content.locator(".el-cascader").first
+            cascader_el = form_item.locator(".el-cascader").first
             if not cascader_el.is_visible():
-                return False
+                return None
 
             cascader_class = cascader_el.get_attribute("class") or ""
             if "is-disabled" in cascader_class:
-                return False
+                return None
 
+            # 点击级联选择器
             cascader_el.click()
-            self.page.wait_for_timeout(100)
+            time.sleep(0.1)
 
             # 选择第一级
-            panel_option = self.page.locator(".el-cascader-panel .el-cascader-node:visible").first
-            if panel_option:
-                panel_option.click()
-                return True
+            panel = self.page.locator(".el-cascader-panel:visible").first
+            if panel.count() == 0:
+                return None
 
-            return False
+            first_level_nodes = panel.locator(".el-cascader-node").all()
+            if first_level_nodes:
+                # 选择第一个可用的节点
+                for node in first_level_nodes:
+                    if node.is_visible():
+                        node_class = node.get_attribute("class") or ""
+                        if "is-disabled" not in node_class:
+                            node_text = node.inner_text().strip()
+                            node.click()
+                            time.sleep(0.1)
+                            return [node_text]
+
+            return None
 
         except Exception as e:
-            logger.debug(f"填充级联选择器字段失败: {e}")
-            return False
+            logger.debug(f"填充级联选择器失败: {e}")
+            return None
 
-    def _fill_textarea_field(self, content: Locator, field_value: str) -> bool:
-        """填充文本域字段"""
+    def _fill_number_field(self, form_item: Locator, value: Any) -> Optional[str]:
+        """填充数字输入框"""
         try:
-            textarea_el = content.locator("textarea").first
-            if not textarea_el.is_visible():
-                return False
+            number_input = form_item.locator(".el-input-number input").first
+            if not number_input.is_visible():
+                return None
 
             # 检查是否禁用
-            disabled = textarea_el.get_attribute("disabled")
+            disabled = number_input.get_attribute("disabled")
             if disabled is not None:
-                return False
+                return None
 
-            textarea_el.fill(field_value)
-            return True
+            value_str = str(value)
+            number_input.fill(value_str)
+            number_input.press("Enter")
+            time.sleep(0.05)
+
+            return value_str
 
         except Exception as e:
-            logger.debug(f"填充文本域字段失败: {e}")
-            return False
+            logger.debug(f"填充数字输入框失败: {e}")
+            return None
 
-    def _fill_input_field(self, content: Locator, field_value: str) -> bool:
-        """填充输入框字段"""
+    def _fill_input_field(self, form_item: Locator, value: Any) -> Optional[str]:
+        """填充普通输入框"""
         try:
-            input_el = content.locator("input").first
-            if not input_el.is_visible():
-                return False
+            # 查找输入框
+            input_el = None
+            input_selectors = [
+                "input:not([type='hidden'])",
+                "textarea",
+                ".el-input__inner",
+            ]
+
+            for selector in input_selectors:
+                input_el = form_item.locator(selector).first
+                if input_el.count() > 0 and input_el.is_visible():
+                    break
+
+            if not input_el or input_el.count() == 0:
+                return None
 
             # 检查是否禁用
             disabled = input_el.get_attribute("disabled")
             if disabled is not None:
-                return False
+                return None
 
-            input_el.fill(field_value)
-            return True
+            # 检查输入框类型
+            input_type = input_el.get_attribute("type") or "text"
+
+            # 特殊处理不同类型的输入框
+            if input_type == "email":
+                if not self._is_valid_email(value):
+                    # 生成一个测试邮箱
+                    value = data_config.generate_random_email()
+
+            value_str = str(value)
+            input_el.fill(value_str)
+            time.sleep(0.05)
+
+            return value_str
 
         except Exception as e:
-            logger.debug(f"填充输入框字段失败: {e}")
-            return False
+            logger.debug(f"填充输入框失败: {e}")
+            return None
 
+    def _get_form_item_value(self, form_item: Locator) -> Any:
+        """获取表单项的值"""
+        try:
+            # 检查是否是下拉框
+            if form_item.locator(".el-select").count() > 0:
+                select_input = form_item.locator(".el-select input").first
+                if select_input.count() > 0:
+                    return select_input.input_value()
+
+            # 检查是否是日期选择器
+            elif form_item.locator(".el-date-editor").count() > 0:
+                date_input = form_item.locator(".el-date-editor input").first
+                if date_input.count() > 0:
+                    return date_input.input_value()
+
+            # 检查单选框组
+            elif form_item.locator(".el-radio-group").count() > 0:
+                checked_radio = form_item.locator(".el-radio.is-checked").first
+                if checked_radio.count() > 0:
+                    label_el = checked_radio.locator(".el-radio__label").first
+                    if label_el.count() > 0:
+                        return label_el.inner_text().strip()
+
+            # 检查复选框组
+            elif form_item.locator(".el-checkbox-group").count() > 0:
+                checked_checkboxes = form_item.locator(".el-checkbox.is-checked")
+                values = []
+                for i in range(checked_checkboxes.count()):
+                    checkbox = checked_checkboxes.nth(i)
+                    label_el = checkbox.locator(".el-checkbox__label").first
+                    if label_el.count() > 0:
+                        values.append(label_el.inner_text().strip())
+                return values if values else None
+
+            # 检查Switch开关
+            elif form_item.locator(".el-switch").count() > 0:
+                switch_el = form_item.locator(".el-switch").first
+                switch_class = switch_el.get_attribute("class") or ""
+                return "is-checked" in switch_class
+
+            # 默认处理输入框
+            else:
+                input_el = form_item.locator("input, textarea").first
+                if input_el.count() > 0:
+                    return input_el.input_value()
+
+            return None
+
+        except Exception as e:
+            logger.debug(f"获取表单项值失败: {e}")
+            return None
+
+    def _generate_smart_data(self, label: str) -> Optional[str]:
+        """根据标签生成智能测试数据"""
+        label_lower = label.lower()
+
+        # 根据字段关键词生成数据
+        for field_type, keywords in element_config.FIELD_KEYWORDS.items():
+            for keyword in keywords:
+                if keyword.lower() in label_lower:
+                    if field_type == "email":
+                        return data_config.generate_random_email()
+                    elif field_type == "phone":
+                        return data_config.generate_random_phone()
+                    elif field_type == "name":
+                        return f"测试{data_config.generate_random_string(4)}"
+                    elif field_type == "code":
+                        return f"TEST_{data_config.generate_random_string(6)}"
+                    elif field_type == "amount":
+                        return f"{data_config.generate_random_float(1, 1000, 2)}"
+                    elif field_type == "date":
+                        return data_config.generate_date()
+                    elif field_type == "address":
+                        return f"测试地址{data_config.generate_random_string(4)}"
+                    elif field_type == "quantity":
+                        return str(data_config.generate_random_number(1, 100))
+                    elif field_type == "remark":
+                        return f"测试备注{data_config.generate_random_string(6)}"
+
+        # 默认生成文本
+        return f"测试{data_config.generate_random_string(6)}"
+
+    def _is_valid_email(self, email: str) -> bool:
+        """检查邮箱格式是否有效"""
+        pattern = r'^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$'
+        return bool(re.match(pattern, str(email)))
+
+    def validate_form(self, container: Locator = None) -> Tuple[bool, List[str]]:
+        """
+        验证表单
+
+        Args:
+            container: 表单容器
+
+        Returns:
+            (是否有效, 错误消息列表)
+        """
+        if container is None:
+            container = self.page
+
+        errors = []
+
+        try:
+            # 获取所有表单项
+            form_items = self._get_form_items(container)
+
+            for item in form_items:
+                if not item.is_visible():
+                    continue
+
+                try:
+                    # 检查是否有错误提示
+                    error_el = item.locator(".el-form-item__error").first
+                    if error_el.count() > 0 and error_el.is_visible():
+                        error_text = error_el.inner_text().strip()
+                        if error_text:
+                            errors.append(error_text)
+                except:
+                    continue
+
+            return len(errors) == 0, errors
+
+        except Exception as e:
+            logger.error(f"验证表单异常: {e}")
+            return False, [f"验证异常: {str(e)}"]
 
 # 创建表单处理器的快捷函数
 def create_form_handler(page: Page, finder: ElementFinder) -> FormHandler:
@@ -551,20 +823,3 @@ def create_form_handler(page: Page, finder: ElementFinder) -> FormHandler:
         表单处理器实例
     """
     return FormHandler(page, finder)
-
-
-if __name__ == "__main__":
-    # 测试表单处理器
-    from utils.browser.browser_manager import SyncBrowserManager
-    from utils.element.element_finder import create_element_finder
-
-    print("测试表单处理器...")
-
-    with SyncBrowserManager(headless=True) as manager:
-        page = manager.new_page()
-        finder = create_element_finder(page)
-        handler = FormHandler(page, finder)
-
-        print("表单处理器初始化完成")
-
-    print("测试完成")
