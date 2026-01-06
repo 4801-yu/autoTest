@@ -3,11 +3,13 @@ pytest 配置文件 - 定义夹具和钩子
 """
 import pytest
 from typing import Generator, Dict, Any
-from playwright.sync_api import Page, BrowserContext
+from playwright.sync_api import Page, BrowserContext, Error as PlaywrightError
 from config.settings import settings
 from config.test_config import test_config
 from utils.browser.browser_manager import SyncBrowserManager
 from utils.element.element_finder import create_element_finder, ElementFinder
+from utils.element.element_actions import ElementActions
+from tests.pages.login_page import LoginPage
 from utils.logger import get_logger
 
 logger = get_logger("conftest")
@@ -17,7 +19,10 @@ logger = get_logger("conftest")
 def browser_manager():
     """浏览器管理器夹具（会话级别）"""
     manager = SyncBrowserManager()
-    manager.start()
+    try:
+        manager.start()
+    except PlaywrightError as exc:
+        pytest.skip(f"Playwright 浏览器未安装或不可用: {exc}")
     yield manager
     manager.stop()
 
@@ -50,6 +55,25 @@ def finder(page) -> ElementFinder:
     """元素查找器夹具"""
     return create_element_finder(page)
 
+@pytest.fixture(scope="function")
+def actions(page, finder) -> ElementActions:
+    """元素操作夹具"""
+    return ElementActions(page, finder)
+
+@pytest.fixture(scope="function")
+def login_page(page, finder) -> LoginPage:
+    """登录页面夹具"""
+    return LoginPage(page, finder)
+
+@pytest.fixture(scope="function", autouse=True)
+def inject_page_objects(request, page, finder, actions, login_page):
+    """为类测试注入页面对象"""
+    if request.cls is not None:
+        request.cls.page = page
+        request.cls.finder = finder
+        request.cls.actions = actions
+        request.cls.login_page = login_page
+    yield
 
 @pytest.fixture(scope="function")
 def logged_in_page(page, finder, login_page):
@@ -152,7 +176,7 @@ def pytest_addoption(parser):
         help="操作延迟（毫秒）"
     )
     parser.addoption(
-        "--screenshot",
+        "--capture-screenshot",
         action="store_true",
         default=False,
         help="是否启用截图"
@@ -171,7 +195,7 @@ def setup_environment(request):
     env = request.config.getoption("--env")
     headless = request.config.getoption("--headless")
     slow_mo = int(request.config.getoption("--slow-mo"))
-    screenshot = request.config.getoption("--screenshot")
+    screenshot = request.config.getoption("--capture-screenshot")
     retry = int(request.config.getoption("--retry"))
 
     # 更新配置
@@ -181,7 +205,7 @@ def setup_environment(request):
 
     test_config.SCREENSHOT["on_failure"] = screenshot
     test_config.SCREENSHOT["on_success"] = screenshot
-    test_config.TEST_CONFIG["retry_count"] = retry
+    settings.TEST_CONFIG["retry_count"] = retry
 
     logger.info(f"测试环境设置: env={env}, headless={headless}, "
                 f"slow_mo={slow_mo}, screenshot={screenshot}, retry={retry}")

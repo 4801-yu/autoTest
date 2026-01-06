@@ -51,6 +51,12 @@ class Settings:
             "screenshot_on_failure": True,
         }
 
+        # 登录配置
+        self.LOGIN_CONFIG = {
+            "username": "admin",
+            "password": "123456",
+        }
+
         # 环境URL配置
         self.ENVIRONMENTS = {
             "dev": {

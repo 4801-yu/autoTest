@@ -7,6 +7,7 @@ from playwright.sync_api import Page, Locator, Mouse
 
 from config.settings import settings
 from utils.element.element_finder import ElementFinder
+from utils.ui.form_utils import FormUtils
 from utils.logger import get_logger
 
 logger = get_logger("ElementActions")
@@ -26,6 +27,7 @@ class ElementActions:
         self.page = page
         self.finder = finder or ElementFinder(page)
         self.mouse = page.mouse
+        self.form_utils = FormUtils(self.page, self.finder)
 
     # ================= 基本操作 =================
 
@@ -196,6 +198,50 @@ class ElementActions:
         element = self.finder.find_one(selector, by, **kwargs)
         element.set_input_files(file_path, **kwargs)
         logger.debug(f"上传文件: {file_path}")
+
+    def click_button(self, text: str, exact: bool = True) -> bool:
+        """
+        点击按钮（根据按钮文本）
+
+        Args:
+            text: 按钮文本
+            exact: 是否精确匹配
+
+        Returns:
+            是否点击成功
+        """
+        locators = [
+            self.page.get_by_role("button", name=text, exact=exact),
+            self.page.locator(f"button:has-text('{text}')"),
+            self.page.locator(f".el-button:has-text('{text}')"),
+            self.page.locator(f"a:has-text('{text}')"),
+        ]
+
+        for locator in locators:
+            try:
+                if locator.count() > 0 and locator.first.is_visible():
+                    locator.first.click()
+                    logger.debug(f"点击按钮: {text}")
+                    return True
+            except Exception:
+                continue
+
+        logger.warning(f"未找到按钮: {text}")
+        return False
+
+    def fill_field_by_label(self, label: str, value: Any):
+        """
+        根据字段标签填充表单
+
+        Args:
+            label: 字段标签
+            value: 填充值
+
+        Returns:
+            实际填充的值，失败返回 None
+        """
+        filled = self.form_utils.fill_form_by_labels({label: value})
+        return filled.get(label)
 
     def scroll_into_view(self, selector: str, by: str = "css", **kwargs):
         """

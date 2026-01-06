@@ -8,7 +8,9 @@ from playwright.sync_api import Page
 from config.settings import settings
 from config.test_config import test_config
 from utils.logger import get_logger
-from utils.crud.base_tester import BaseCRUDTester, SmartCRUDTester
+from utils.crud.base_tester import BaseCRUDTester, create_crud_tester
+from utils.crud.data_generator import data_generator
+from utils.element.element_actions import ElementActions
 from utils.decorators import screenshot_on_failure
 
 logger = get_logger("TestBase")
@@ -61,7 +63,8 @@ class BaseTest:
 
     def navigate_to(self, menu_path: tuple):
         """导航到指定菜单页面"""
-        success = self.finder.navigate_to(menu_path)
+        tester = create_crud_tester(self.page, self.finder)
+        success = tester.navigate_to_page(menu_path)
         if success:
             logger.info(f"已导航到: {' > '.join(menu_path)}")
         else:
@@ -121,3 +124,48 @@ class BaseTest:
             logger.info(f"截图已保存: {path}")
         except Exception as e:
             logger.error(f"截图失败: {e}")
+
+
+class CRUDTest(BaseTest):
+    """CRUD 测试基类 - 提供常用CRUD操作封装"""
+
+    crud_tester: BaseCRUDTester
+    actions: ElementActions
+
+    def _get_crud_tester(self) -> BaseCRUDTester:
+        if not hasattr(self, "crud_tester") or self.crud_tester is None:
+            self.crud_tester = create_crud_tester(self.page, self.finder)
+        return self.crud_tester
+
+    def create_test_data(self, data_type: str):
+        """根据类型生成测试数据"""
+        return data_generator.generate_random_data(data_type)
+
+    def test_create_operation(self, menu_path: tuple, test_data: Dict[str, Any]):
+        """执行新增操作"""
+        if menu_path:
+            self.navigate_to(menu_path)
+
+        create_labels = ["新增", "添加", "新建", "创建"]
+        if not any(self.actions.click_button(label) for label in create_labels):
+            return "skip", "未找到新增按钮", {}
+
+        if not self.finder.wait_for_dialog():
+            return "failed", "未弹出新增表单", {}
+
+        filled_data = {}
+        for field, value in test_data.items():
+            actual_value = self.actions.fill_field_by_label(field, value)
+            if actual_value is not None:
+                filled_data[field] = actual_value
+
+        submit_labels = ["确定", "保存", "提交"]
+        if not any(self.actions.click_button(label) for label in submit_labels):
+            return "failed", "未找到提交按钮", {"filled_data": filled_data}
+
+        success = self.finder.check_success_message()
+        if success:
+            return "success", "新增成功", {"filled_data": filled_data}
+
+        error_msg = self.finder.get_validation_error()
+        return "failed", error_msg or "新增失败，未检测到成功提示", {"filled_data": filled_data}

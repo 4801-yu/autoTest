@@ -442,6 +442,50 @@ class ElementFinder:
         except:
             return False
 
+    def get_validation_error(self) -> str:
+        """获取表单验证错误信息"""
+        selectors = [
+            ".el-form-item__error",
+            ".el-message--error",
+            ".el-notification--error",
+            ".el-message-box__message",
+        ]
+
+        for selector in selectors:
+            try:
+                elements = self.page.locator(selector).all()
+                for element in elements:
+                    if element.is_visible():
+                        text = element.inner_text().strip()
+                        if text:
+                            return text
+            except Exception:
+                continue
+
+        return ""
+
+    def check_success_message(self, timeout: int = 3000) -> bool:
+        """检查是否出现成功提示"""
+        selectors = [
+            ".el-message--success",
+            ".el-notification--success",
+            ".el-message-box__message",
+        ]
+
+        end_time = time.time() + (timeout / 1000)
+        while time.time() < end_time:
+            for selector in selectors:
+                try:
+                    elements = self.page.locator(selector).all()
+                    for element in elements:
+                        if element.is_visible():
+                            return True
+                except Exception:
+                    continue
+            time.sleep(0.2)
+
+        return False
+
     # ================= 检查方法 =================
 
     def exists(self, selector: str, by: str = "css") -> bool:
