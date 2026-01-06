@@ -7,6 +7,7 @@ from typing import Dict, Tuple, Optional, Any, List
 from playwright.sync_api import Page, Locator
 
 from .base_tester import BaseCRUDTester
+from .form_handler import FormHandler
 from utils.element.element_finder import ElementFinder
 from utils.logger import get_logger
 from config.test_config import test_config
@@ -21,6 +22,7 @@ class UpdateTester(BaseCRUDTester):
         super().__init__(page, finder)
         self.original_data = {}
         self.updated_data = {}
+        self.form_handler = FormHandler(page, finder)
 
     def test_update(self, row_index: int = 0, update_fields: Dict[str, Any] = None) -> Tuple[str, str, Dict]:
         """
@@ -215,158 +217,14 @@ class UpdateTester(BaseCRUDTester):
             if not dialog.is_visible():
                 return False, "未找到编辑表单"
 
-            filled_count = 0
+            filled_data = self.form_handler.fill_form(self.updated_data, container=dialog)
+            for field_name, field_value in filled_data.items():
+                logger.debug(f"更新字段: {field_name} = {field_value}")
 
-            for field_name, field_value in self.updated_data.items():
-                try:
-                    # 查找字段
-                    field = self._find_form_field(dialog, field_name)
-                    if field:
-                        # 清空原值
-                        self._clear_field(field)
-
-                        # 填充新值
-                        self._fill_field(field, field_value)
-
-                        filled_count += 1
-                        logger.debug(f"更新字段: {field_name} = {field_value}")
-                except Exception as e:
-                    logger.debug(f"更新字段 {field_name} 失败: {e}")
-                    continue
-
-            return True, f"成功更新 {filled_count}/{len(self.updated_data)} 个字段"
+            return True, f"成功更新 {len(filled_data)}/{len(self.updated_data)} 个字段"
 
         except Exception as e:
             return False, f"填充更新字段异常: {str(e)}"
-
-    def _find_form_field(self, dialog: Locator, field_name: str) -> Optional[Locator]:
-        """查找表单字段"""
-        # 通过标签查找
-        try:
-            labels = dialog.locator(".el-form-item__label").all()
-            for label_el in labels:
-                if not label_el.is_visible():
-                    continue
-                label_text = label_el.inner_text().strip().rstrip(":：")
-                if label_text == field_name or field_name in label_text:
-                    # 找到对应的内容区域
-                    content = dialog.locator(
-                        f"xpath=//label[contains(text(), '{label_text}')]/following::div[contains(@class, 'el-form-item__content')][1]"
-                    ).first
-                    if content.count() > 0:
-                        return content
-        except:
-            pass
-
-        # 通过placeholder查找
-        try:
-            input_els = dialog.locator(
-                f"input[placeholder*='{field_name}'], textarea[placeholder*='{field_name}']").all()
-            for input_el in input_els:
-                if input_el.is_visible():
-                    return input_el
-        except:
-            pass
-
-        return None
-
-    def _clear_field(self, field: Locator):
-        """清空字段"""
-        try:
-            # 查找输入框
-            input_el = None
-            if field.locator("input").count() > 0:
-                input_el = field.locator("input").first
-            elif field.locator("textarea").count() > 0:
-                input_el = field.locator("textarea").first
-            elif field.locator(".el-input__inner").count() > 0:
-                input_el = field.locator(".el-input__inner").first
-            else:
-                input_el = field
-
-            if input_el and input_el.is_visible():
-                input_el.fill("")
-                self.page.wait_for_timeout(50)
-        except Exception as e:
-            logger.debug(f"清空字段失败: {e}")
-
-    def _fill_field(self, field: Locator, value: Any):
-        """填充字段"""
-        try:
-            # 检查字段类型
-            if field.locator(".el-select").count() > 0:
-                self._fill_select_field(field, value)
-            elif field.locator(".el-date-editor").count() > 0:
-                self._fill_date_field(field, value)
-            else:
-                self._fill_input_field(field, value)
-        except Exception as e:
-            logger.debug(f"填充字段失败: {e}")
-
-    def _fill_select_field(self, field: Locator, value: Any):
-        """填充下拉框字段"""
-        select_el = field.locator(".el-select").first
-        if not select_el.is_visible():
-            return
-
-        # 点击下拉框
-        select_el.click()
-        self.page.wait_for_timeout(100)
-
-        # 查找下拉选项
-        dropdown = self.page.locator(".el-select-dropdown:visible").last
-        options = dropdown.locator(".el-select-dropdown__item").all()
-
-        # 尝试匹配值或文本
-        for option in options:
-            if not option.is_visible():
-                continue
-            option_text = option.inner_text().strip()
-            if str(value) in option_text:
-                option.click()
-                self.page.wait_for_timeout(50)
-                return
-
-        # 如果没有匹配，选择第一个可用的选项
-        for option in options:
-            if option.is_visible():
-                option_class = option.get_attribute("class") or ""
-                if "is-disabled" not in option_class:
-                    option.click()
-                    self.page.wait_for_timeout(50)
-                    return
-
-    def _fill_date_field(self, field: Locator, value: Any):
-        """填充日期字段"""
-        date_el = field.locator(".el-date-editor").first
-        if not date_el.is_visible():
-            return
-
-        date_input = date_el.locator("input").first
-        if not date_input.is_visible():
-            return
-
-        date_input.fill(str(value))
-        date_input.press("Enter")
-        self.page.wait_for_timeout(50)
-
-    def _fill_input_field(self, field: Locator, value: Any):
-        """填充输入框字段"""
-        input_el = None
-
-        # 查找输入框
-        if field.locator("input").count() > 0:
-            input_el = field.locator("input").first
-        elif field.locator("textarea").count() > 0:
-            input_el = field.locator("textarea").first
-        elif field.locator(".el-input__inner").count() > 0:
-            input_el = field.locator(".el-input__inner").first
-        else:
-            input_el = field
-
-        if input_el and input_el.is_visible():
-            input_el.fill(str(value))
-            self.page.wait_for_timeout(50)
 
     def _submit_update(self) -> Tuple[bool, str]:
         """提交更新"""

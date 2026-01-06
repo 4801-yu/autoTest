@@ -78,6 +78,12 @@ class DeleteTester(BaseCRUDTester):
     def _select_row(self, row_index: int) -> Tuple[bool, str]:
         """选择要删除的行"""
         try:
+            if self.table_utils.select_row(row_index):
+                table_data = self.table_utils.get_table_data()
+                if 0 <= row_index < len(table_data):
+                    self.deleted_data = table_data[row_index]
+                return True, "通过表格工具选择行"
+
             # 获取表格行
             rows = self._get_table_rows()
             if not rows:
@@ -265,6 +271,10 @@ class DeleteTester(BaseCRUDTester):
     def _handle_confirm_dialog(self) -> Tuple[bool, str]:
         """处理确认对话框"""
         try:
+            dialog = self.dialog_utils.get_current_dialog()
+            if dialog and self.dialog_utils.confirm_dialog(dialog=dialog):
+                return True, "通过通用确认弹窗处理"
+
             # 等待确认对话框出现
             dialog_selectors = [
                 ".el-message-box",

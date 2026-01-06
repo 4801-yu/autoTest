@@ -1,7 +1,6 @@
 """
 CRUD基础测试器 - 提供通用的CRUD测试功能
 """
-from abc import ABC, abstractmethod
 from pathlib import Path
 from typing import Dict, Tuple, Optional, Any
 from datetime import datetime
@@ -10,14 +9,16 @@ from playwright.sync_api import Page
 
 from utils.element.element_finder import ElementFinder
 from utils.logger import get_logger
+from utils.ui.dialog_utils import DialogUtils
+from utils.ui.table_utils import TableUtils
 from config.test_config import test_config
 from config.settings import settings
 
 logger = get_logger("BaseTester")
 
 
-class BaseCRUDTester(ABC):
-    """CRUD基础测试器抽象类"""
+class BaseCRUDTester:
+    """CRUD基础测试器"""
 
     def __init__(self, page: Page, finder: ElementFinder):
         """
@@ -31,26 +32,28 @@ class BaseCRUDTester(ABC):
         self.finder = finder
         self.test_data = {}
         self.test_results = []
+        self.dialog_utils = DialogUtils(page, finder)
+        self.table_utils = TableUtils(page, finder)
 
-    @abstractmethod
     def test_create(self) -> Tuple[str, str, Dict]:
         """测试新增操作"""
-        pass
+        logger.warning("test_create 方法需要子类实现")
+        return "skip", "需要子类实现", {}
 
-    @abstractmethod
     def test_read(self) -> Tuple[str, str, Dict]:
         """测试查询操作"""
-        pass
+        logger.warning("test_read 方法需要子类实现")
+        return "skip", "需要子类实现", {}
 
-    @abstractmethod
     def test_update(self) -> Tuple[str, str, Dict]:
         """测试更新操作"""
-        pass
+        logger.warning("test_update 方法需要子类实现")
+        return "skip", "需要子类实现", {}
 
-    @abstractmethod
     def test_delete(self) -> Tuple[str, str, Dict]:
         """测试删除操作"""
-        pass
+        logger.warning("test_delete 方法需要子类实现")
+        return "skip", "需要子类实现", {}
 
     # ================= 通用方法 =================
 
@@ -303,42 +306,11 @@ class BaseCRUDTester(ABC):
 
     def wait_for_dialog(self, timeout: int = 5000) -> bool:
         """等待弹窗出现"""
-        try:
-            self.page.wait_for_selector(
-                ".el-dialog:visible, .el-drawer:visible",
-                state="visible",
-                timeout=timeout
-            )
-            return True
-        except:
-            return False
+        return self.dialog_utils.wait_for_dialog(timeout=timeout)
 
     def close_dialog(self):
         """关闭弹窗"""
-        try:
-            # 尝试点击关闭按钮
-            close_selectors = [
-                "//div[contains(@class,'el-dialog')]//button[contains(@class,'el-dialog__headerbtn')]",
-                "//div[contains(@class,'el-drawer')]//button[contains(@class,'el-drawer__close-btn')]",
-                "//button[.//span[text()='取消']]",
-            ]
-
-            for selector in close_selectors:
-                try:
-                    close_btn = self.page.locator(f"xpath={selector}").first
-                    if close_btn.is_visible():
-                        close_btn.click()
-                        self.page.wait_for_timeout(50)
-                        return
-                except:
-                    continue
-
-            # 按ESC键
-            self.page.keyboard.press("Escape")
-            self.page.wait_for_timeout(50)
-
-        except:
-            pass
+        self.dialog_utils.close_dialog()
 
     # ================= 数据验证 =================
 
@@ -379,6 +351,9 @@ class BaseCRUDTester(ABC):
 
     def has_table_data(self) -> bool:
         """检查表格是否有数据"""
+        if self.table_utils.get_table_data():
+            return True
+
         try:
             row_selectors = [
                 "//div[contains(@class,'vxe-table--body-wrapper')]//tr[contains(@class,'vxe-body--row')]",

@@ -7,6 +7,7 @@ from typing import Dict, List, Optional, Tuple, Any, Union
 from playwright.sync_api import Page, Locator
 from utils.element.element_finder import ElementFinder
 from utils.logger import get_logger
+from utils.ui.form_utils import FormUtils
 from config.element_config import element_config
 from config.data_config import data_config
 
@@ -25,6 +26,7 @@ class FormHandler:
         """
         self.page = page
         self.finder = finder
+        self.form_utils = FormUtils(page, finder)
 
     def fill_form(self, form_data: Dict[str, Any],
                   container: Locator = None) -> Dict[str, Any]:
@@ -41,6 +43,11 @@ class FormHandler:
         if container is None:
             container = self.page
 
+        filled_data = self.form_utils.fill_form_by_labels(form_data, container=container)
+        if filled_data:
+            return filled_data
+
+        logger.info("FormUtils 未填充到字段，尝试使用 FormHandler 策略")
         filled_data = {}
 
         try:
@@ -322,45 +329,8 @@ class FormHandler:
     def _fill_form_item(self, form_item: Locator, value: Any) -> Tuple[bool, Any]:
         """填充单个表单项"""
         try:
-            # 检查字段类型并填充
-            actual_value = None
-
-            # 1. 检查是否是下拉框
-            if form_item.locator(".el-select").count() > 0:
-                actual_value = self._fill_select_field(form_item, value)
-
-            # 2. 检查是否是日期选择器
-            elif form_item.locator(".el-date-editor").count() > 0:
-                actual_value = self._fill_date_field(form_item, value)
-
-            # 3. 检查是否是单选框组
-            elif form_item.locator(".el-radio-group, .el-radio-button-group").count() > 0:
-                actual_value = self._fill_radio_group(form_item, value)
-
-            # 4. 检查是否是复选框组
-            elif form_item.locator(".el-checkbox-group, .el-checkbox-button-group").count() > 0:
-                actual_value = self._fill_checkbox_group(form_item, value)
-
-            # 5. 检查是否是Switch开关
-            elif form_item.locator(".el-switch").count() > 0:
-                actual_value = self._fill_switch_field(form_item, value)
-
-            # 6. 检查是否是级联选择器
-            elif form_item.locator(".el-cascader").count() > 0:
-                actual_value = self._fill_cascader_field(form_item, value)
-
-            # 7. 检查是否是数字输入框
-            elif form_item.locator(".el-input-number").count() > 0:
-                actual_value = self._fill_number_field(form_item, value)
-
-            # 8. 默认处理输入框
-            else:
-                actual_value = self._fill_input_field(form_item, value)
-
-            if actual_value is not None:
-                return True, actual_value
-            else:
-                return False, None
+            success, actual_value = self.form_utils.fill_field(form_item, value)
+            return success, actual_value
 
         except Exception as e:
             logger.error(f"填充表单项异常: {e}")

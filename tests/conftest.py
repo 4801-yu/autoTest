@@ -93,7 +93,7 @@ def logged_in_page(page, finder, login_page):
 @pytest.fixture(scope="session")
 def test_data() -> Dict[str, Any]:
     """测试数据夹具"""
-    from utils.crud.data_generator import data_generator
+    from utils.data.data_generator import data_generator
 
     return {
         "user": data_generator.generate_user_data(),
@@ -149,4 +149,3 @@ def pytest_runtest_makereport(item, call):
 
     # 将报告对象附加到测试节点
     setattr(item, f"rep_{rep.when}", rep)
-
