@@ -26,10 +26,11 @@ project/
 │ ├── init.py
 │ ├── conftest.py # pytest 夹具配置
 │ ├── test_base.py # 基础测试类
-│ ├── test_save.py # 新增功能测试
-│ ├── test_crud.py # CRUD 综合测试
-│ ├── test_query.py # 查询功能测试
-│ ├── test_export.py # 导出功能测试
+│ ├── examples/ # 测试用例示例
+│    │ ├── test_save.py # 新增功能测试
+│    │ ├── test_crud.py # CRUD 综合测试
+│    │ ├── test_query.py # 查询功能测试
+│    │ ├── test_export.py # 导出功能测试
 │ ├── pages/ # 页面对象模型
 │ │ ├── init.py
 │ │ ├── base_page.py # 基础页面类

@@ -99,3 +99,18 @@
 2026-01-06 11:17:59 - BrowserManager - INFO - 启动浏览器: chromium
 2026-01-06 11:18:32 - BrowserManager - INFO - 启动浏览器: chromium
 2026-01-06 11:25:25 - BrowserManager - INFO - 启动浏览器: chromium
+2026-01-06 16:04:40 - conftest - INFO - 测试环境设置: env=dev, headless=False, slow_mo=0, screenshot=False, retry=2
+2026-01-06 16:04:40 - BrowserManager - INFO - 启动浏览器: chromium
+2026-01-06 16:04:41 - conftest - INFO - 开始测试: test_export_data
+2026-01-06 16:04:44 - conftest - WARNING - 导航到首页失败: Page.goto: net::ERR_CONNECTION_REFUSED at http://localhost:8080/
+Call log:
+navigating to "http://localhost:8080/", waiting until "load"
+
+2026-01-06 16:04:44 - TestBase - INFO - 开始测试: test_export_data
+2026-01-06 16:04:44 - TestBase - INFO - 测试完成: test_export_data，耗时: 0.64s
+2026-01-06 16:04:44 - conftest - INFO - 测试完成: test_export_data
+2026-01-06 16:05:37 - conftest - INFO - 测试环境设置: env=dev, headless=False, slow_mo=0, screenshot=False, retry=2
+2026-01-06 16:05:37 - BrowserManager - INFO - 启动浏览器: chromium
+2026-01-06 16:05:39 - conftest - INFO - 开始测试: test_export_data
+2026-01-06 16:05:42 - TestBase - INFO - 开始测试: test_export_data
+2026-01-06 16:10:46 - BrowserManager - INFO - 启动浏览器: chromium

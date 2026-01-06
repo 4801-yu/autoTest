@@ -55,15 +55,18 @@ def finder(page) -> ElementFinder:
     """元素查找器夹具"""
     return create_element_finder(page)
 
+
 @pytest.fixture(scope="function")
 def actions(page, finder) -> ElementActions:
     """元素操作夹具"""
     return ElementActions(page, finder)
 
+
 @pytest.fixture(scope="function")
 def login_page(page, finder) -> LoginPage:
     """登录页面夹具"""
     return LoginPage(page, finder)
+
 
 @pytest.fixture(scope="function", autouse=True)
 def inject_page_objects(request, page, finder, actions, login_page):
@@ -74,6 +77,7 @@ def inject_page_objects(request, page, finder, actions, login_page):
         request.cls.actions = actions
         request.cls.login_page = login_page
     yield
+
 
 @pytest.fixture(scope="function")
 def logged_in_page(page, finder, login_page):
@@ -96,13 +100,6 @@ def test_data() -> Dict[str, Any]:
         "product": data_generator.generate_product_data(),
         "order": data_generator.generate_order_data(),
     }
-
-
-@pytest.fixture(scope="function")
-def crud_tester(page, finder):
-    """CRUD测试器夹具"""
-    from utils.crud.base_tester import create_crud_tester
-    return create_crud_tester(page, finder)
 
 
 @pytest.fixture(scope="function", autouse=True)
@@ -153,59 +150,3 @@ def pytest_runtest_makereport(item, call):
     # 将报告对象附加到测试节点
     setattr(item, f"rep_{rep.when}", rep)
 
-
-# 自定义命令行选项
-def pytest_addoption(parser):
-    """添加自定义命令行选项"""
-    parser.addoption(
-        "--env",
-        action="store",
-        default="dev",
-        help="测试环境: dev, test, prod"
-    )
-    parser.addoption(
-        "--headless",
-        action="store_true",
-        default=False,
-        help="是否无头模式运行"
-    )
-    parser.addoption(
-        "--slow-mo",
-        action="store",
-        default="0",
-        help="操作延迟（毫秒）"
-    )
-    parser.addoption(
-        "--capture-screenshot",
-        action="store_true",
-        default=False,
-        help="是否启用截图"
-    )
-    parser.addoption(
-        "--retry",
-        action="store",
-        default="2",
-        help="失败重试次数"
-    )
-
-
-@pytest.fixture(scope="session", autouse=True)
-def setup_environment(request):
-    """设置测试环境"""
-    env = request.config.getoption("--env")
-    headless = request.config.getoption("--headless")
-    slow_mo = int(request.config.getoption("--slow-mo"))
-    screenshot = request.config.getoption("--capture-screenshot")
-    retry = int(request.config.getoption("--retry"))
-
-    # 更新配置
-    settings.ENV = env
-    settings.BROWSER_CONFIG["headless"] = headless
-    settings.BROWSER_CONFIG["slow_mo"] = slow_mo
-
-    test_config.SCREENSHOT["on_failure"] = screenshot
-    test_config.SCREENSHOT["on_success"] = screenshot
-    settings.TEST_CONFIG["retry_count"] = retry
-
-    logger.info(f"测试环境设置: env={env}, headless={headless}, "
-                f"slow_mo={slow_mo}, screenshot={screenshot}, retry={retry}")

@@ -65,8 +65,8 @@ class Settings:
                 "api_url": "http://localhost:8000/api",
             },
             "test": {
-                "front_end_url": "http://localhost:8080",
-                "back_end_url": "http://localhost:8000",
+                "front_end_url": "http://192.168.3.201:5088",
+                "back_end_url": "http://192.168.3.201:8025",
                 "api_url": "http://test-api.example.com/api",
             },
             "prod": {

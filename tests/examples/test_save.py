@@ -3,7 +3,7 @@
 """
 import time
 import pytest
-from .test_base import CRUDTest
+from tests.test_base import CRUDTest
 from utils.crud.data_generator import generate_product_data
 from utils.logger import get_logger
 
