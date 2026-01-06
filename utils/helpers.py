@@ -217,7 +217,7 @@ class Helpers:
             raise FileNotFoundError(f"文件不存在: {file_path}")
 
         data = []
-        with open(file_path, 'r', encoding=encoding) as f:
+        with open(file_path, 'r', encoding='utf-8') as f:
             reader = csv.DictReader(f, delimiter=delimiter)
             for row in reader:
                 data.append(row)
@@ -244,7 +244,7 @@ class Helpers:
         if not fieldnames and data:
             fieldnames = list(data[0].keys())
 
-        with open(file_path, 'w', encoding=encoding, newline='') as f:
+        with open(file_path, 'w', encoding='utf-8', newline='') as f:
             writer = csv.DictWriter(f, fieldnames=fieldnames, delimiter=delimiter)
             writer.writeheader()
             writer.writerows(data)
@@ -265,7 +265,7 @@ class Helpers:
             raise FileNotFoundError(f"文件不存在: {file_path}")
 
         hash_md5 = hashlib.md5()
-        with open(file_path, "rb") as f:
+        with open(file_path, "rb", encoding="utf-8") as f:
             for chunk in iter(lambda: f.read(4096), b""):
                 hash_md5.update(chunk)
 

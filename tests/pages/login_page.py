@@ -53,7 +53,7 @@ class LoginPage(BasePage):
             self.fill_input(self.selectors["username_input"], username)
 
             # 输入密码
-            password = password or settings.LOGIN_CONFIG.get("password", "admin123")
+            password = password or settings.LOGIN_CONFIG.get("password", "123456")
             self.fill_input(self.selectors["password_input"], password)
 
             # 点击登录按钮

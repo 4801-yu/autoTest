@@ -3,6 +3,8 @@
 """
 from typing import Optional, List, Dict, Any
 from playwright.sync_api import Page
+
+from config.settings import settings
 from utils.element.element_finder import ElementFinder
 from utils.logger import get_logger
 

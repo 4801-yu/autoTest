@@ -52,13 +52,6 @@ def finder(page) -> ElementFinder:
 
 
 @pytest.fixture(scope="function")
-def login_page(page, finder):
-    """登录页面夹具"""
-    from tests.pages.login_page import LoginPage
-    return LoginPage(page, finder)
-
-
-@pytest.fixture(scope="function")
 def logged_in_page(page, finder, login_page):
     """已登录的页面夹具"""
     # 登录系统
