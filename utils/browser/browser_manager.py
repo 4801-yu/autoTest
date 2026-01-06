@@ -1,388 +1,257 @@
 """
-浏览器管理器 - 管理 Playwright 浏览器实例
+BrowserManager - Production Ready Playwright Browser Manager
 """
+
 import asyncio
 from typing import Optional, Dict, Any
 from pathlib import Path
-from contextlib import asynccontextmanager, contextmanager
+from contextlib import contextmanager
 
-from playwright.async_api import async_playwright, Browser, BrowserContext, Page
-from playwright.sync_api import sync_playwright, BrowserType
+from playwright.sync_api import sync_playwright, BrowserContext, Page
+from playwright.async_api import async_playwright, Browser as AsyncBrowser, BrowserContext as AsyncContext, Page as AsyncPage
 
 from config.settings import settings
 from utils.logger import get_logger
 
 logger = get_logger("BrowserManager")
 
+VALID_BROWSERS = ("chromium", "firefox", "webkit")
 
-class AsyncBrowserManager:
-    """异步浏览器管理器"""
 
-    def __init__(self, browser_type: str = "chromium", **kwargs):
-        """
-        初始化异步浏览器管理器
+# =========================
+# 公共工具
+# =========================
 
-        Args:
-            browser_type: 浏览器类型 (chromium, firefox, webkit)
-            **kwargs: 浏览器配置
-        """
-        self.browser_type = browser_type
-        self.config = {**settings.BROWSER_CONFIG, **kwargs}
-        self._playwright = None
-        self._browser = None
-        self._context = None
+def _normalize_storage_path(path: Optional[Any]) -> Optional[Path]:
+    if not path:
+        return None
+    p = Path(path)
+    return p if p.exists() else None
 
-    async def __aenter__(self):
-        """异步上下文管理器入口"""
-        await self.start()
-        return self
 
-    async def __aexit__(self, exc_type, exc_val, exc_tb):
-        """异步上下文管理器出口"""
-        await self.stop()
+def _validate_browser_type(browser_type: str):
+    if browser_type not in VALID_BROWSERS:
+        raise ValueError(f"不支持的浏览器类型: {browser_type}, 支持: {VALID_BROWSERS}")
 
-    async def start(self):
-        """启动浏览器"""
-        try:
-            self._playwright = await async_playwright().start()
 
-            # 获取浏览器类型
-            browser_class = getattr(self._playwright, self.browser_type)
-
-            # 启动浏览器
-            launch_options = self._get_launch_options()
-            self._browser = await browser_class.launch(**launch_options)
-
-            logger.info(f"启动 {self.browser_type} 浏览器成功")
-            return self._browser
-
-        except Exception as e:
-            logger.error(f"启动浏览器失败: {e}")
-            raise
-
-    async def stop(self):
-        """停止浏览器"""
-        try:
-            if self._context:
-                await self._context.close()
-                self._context = None
-
-            if self._browser:
-                await self._browser.close()
-                self._browser = None
-
-            if self._playwright:
-                await self._playwright.stop()
-                self._playwright = None
-
-            logger.info("浏览器已停止")
-
-        except Exception as e:
-            logger.error(f"停止浏览器失败: {e}")
-
-    def _get_launch_options(self) -> Dict[str, Any]:
-        """获取浏览器启动选项"""
-        options = {
-            "headless": self.config["headless"],
-            "slow_mo": self.config["slow_mo"],
-            "timeout": self.config["timeout"],
-        }
-
-        # 添加视口配置
-        if "viewport" in self.config:
-            options["viewport"] = self.config["viewport"]
-
-        # 添加下载路径
-        if "downloads_path" in self.config:
-            options["downloads_path"] = self.config["downloads_path"]
-
-        return options
-
-    async def create_context(self, **kwargs) -> BrowserContext:
-        """创建浏览器上下文"""
-        if not self._browser:
-            raise RuntimeError("浏览器未启动")
-
-        context_options = {
-            "viewport": self.config.get("viewport", {"width": 1920, "height": 1080}),
-            "ignore_https_errors": True,
-            "java_script_enabled": True,
-            **kwargs
-        }
-
-        self._context = await self._browser.new_context(**context_options)
-        logger.info("创建浏览器上下文成功")
-        return self._context
-
-    async def new_page(self, context: Optional[BrowserContext] = None, **kwargs) -> Page:
-        """创建新页面"""
-        if context is None:
-            if self._context is None:
-                await self.create_context()
-            context = self._context
-
-        page = await context.new_page(**kwargs)
-
-        # 设置默认超时
-        page.set_default_timeout(self.config["timeout"])
-        page.set_default_navigation_timeout(self.config["timeout"])
-
-        logger.info("创建新页面成功")
-        return page
-
-    async def take_screenshot(self, page: Page, name: str = None, full_page: bool = False) -> Optional[Path]:
-        """截图"""
-        try:
-            screenshot_dir = settings.SCREENSHOTS_DIR
-            screenshot_dir.mkdir(parents=True, exist_ok=True)
-
-            if name is None:
-                import time
-                name = f"screenshot_{int(time.time())}.png"
-
-            screenshot_path = screenshot_dir / name
-            await page.screenshot(path=str(screenshot_path), full_page=full_page)
-
-            logger.info(f"截图已保存: {screenshot_path}")
-            return screenshot_path
-
-        except Exception as e:
-            logger.error(f"截图失败: {e}")
-            return None
-
+# =========================
+# 同步 BrowserManager
+# =========================
 
 class SyncBrowserManager:
-    """同步浏览器管理器"""
+    """生产级同步浏览器管理器"""
 
-    def __init__(self, browser_type: str = "chromium", **kwargs):
-        """
-        初始化同步浏览器管理器
+    def __init__(self, **overrides):
+        self.config: Dict[str, Any] = {**settings.BROWSER_CONFIG, **overrides}
+        self.browser_type: str = self.config.get("browser_type", "chromium")
+        _validate_browser_type(self.browser_type)
 
-        Args:
-            browser_type: 浏览器类型 (chromium, firefox, webkit)
-            **kwargs: 浏览器配置
-        """
-        self.browser_type = browser_type
-        self.config = {**settings.BROWSER_CONFIG, **kwargs}
         self._playwright = None
         self._browser = None
-        self._context = None
+        self._context: Optional[BrowserContext] = None
 
-    def __enter__(self):
-        """同步上下文管理器入口"""
+    # ---- context manager ----
+
+    def __enter__(self) -> "SyncBrowserManager":
         self.start()
         return self
 
     def __exit__(self, exc_type, exc_val, exc_tb):
-        """同步上下文管理器出口"""
         self.stop()
+        return False
+
+    # ---- lifecycle ----
 
     def start(self):
-        """启动浏览器"""
-        try:
-            self._playwright = sync_playwright().start()
-
-            # 获取浏览器类型
-            browser_class = getattr(self._playwright, self.browser_type)
-
-            # 启动浏览器
-            launch_options = self._get_launch_options()
-            self._browser = browser_class.launch(**launch_options)
-
-            logger.info(f"启动 {self.browser_type} 浏览器成功")
-            return self._browser
-
-        except Exception as e:
-            logger.error(f"启动浏览器失败: {e}")
-            raise
+        logger.info(f"启动浏览器: {self.browser_type}")
+        self._playwright = sync_playwright().start()
+        launcher = getattr(self._playwright, self.browser_type)
+        self._browser = launcher.launch(**self._launch_options())
+        return self._browser
 
     def stop(self):
-        """停止浏览器"""
-        try:
-            if self._context:
-                self._context.close()
-                self._context = None
+        for obj, action in (
+            (self._context, "close"),
+            (self._browser, "close"),
+            (self._playwright, "stop"),
+        ):
+            try:
+                if obj:
+                    getattr(obj, action)()
+            except Exception as e:
+                logger.warning(f"资源清理异常: {e}")
+        self._context = self._browser = self._playwright = None
 
-            if self._browser:
-                self._browser.close()
-                self._browser = None
+    # ---- browser / context ----
 
-            if self._playwright:
-                self._playwright.stop()
-                self._playwright = None
-
-            logger.info("浏览器已停止")
-
-        except Exception as e:
-            logger.error(f"停止浏览器失败: {e}")
-
-    def _get_launch_options(self) -> Dict[str, Any]:
-        """获取浏览器启动选项"""
-        options = {
-            "headless": self.config["headless"],
-            "slow_mo": self.config["slow_mo"],
-            "timeout": self.config["timeout"],
+    def _launch_options(self) -> Dict[str, Any]:
+        opts = {
+            "headless": self.config.get("headless", False),
+            "slow_mo": self.config.get("slow_mo", 100),
+            "timeout": self.config.get("timeout", 30000),
+            "devtools": self.config.get("devtools", True),
         }
 
-        # # 添加视口配置
-        # if "viewport" in self.config:
-        #     options["viewport"] = self.config["viewport"]
+        args = list(self.config.get("browser_args", []))
+        scale = self.config.get("scale_factor", 1)
+        if scale != 1:
+            args.append(f"--force-device-scale-factor={scale}")
+        if args:
+            opts["args"] = args
 
-        # 添加下载路径
-        if "downloads_path" in self.config:
-            options["downloads_path"] = self.config["downloads_path"]
+        if self.config.get("downloads_path"):
+            opts["downloads_path"] = self.config["downloads_path"]
 
-        return options
+        return opts
 
     def create_context(self, **kwargs) -> BrowserContext:
-        """创建浏览器上下文"""
         if not self._browser:
             raise RuntimeError("浏览器未启动")
 
-        context_options = {
-            "viewport": self.config.get("viewport", {"width": 1920, "height": 1080}),
-            "ignore_https_errors": True,
-            "java_script_enabled": True,
-            **kwargs
+        storage = _normalize_storage_path(self.config.get("storage_state_path"))
+
+        options = {
+            "no_viewport": self.config.get("no_viewport", False),
+            "locale": self.config.get("locale"),
+            "color_scheme": self.config.get("color_scheme"),
+            "accept_downloads": self.config.get("accept_downloads", True),
+            **kwargs,
         }
 
-        self._context = self._browser.new_context(**context_options)
-        logger.info("创建浏览器上下文成功")
+        if storage:
+            options["storage_state"] = str(storage)
+
+        self._context = self._browser.new_context(**options)
+        self._context.set_default_timeout(self.config.get("timeout", 30000))
         return self._context
 
-    def new_page(self, context: Optional[BrowserContext] = None, **kwargs) -> Page:
-        """创建新页面"""
+    # ---- page ----
+
+    def new_page(self, context: Optional[BrowserContext] = None) -> Page:
         if context is None:
-            if self._context is None:
+            if not self._context:
                 self.create_context()
             context = self._context
 
-        page = context.new_page(**kwargs)
-
-        # 设置默认超时
-        page.set_default_timeout(self.config["timeout"])
-        page.set_default_navigation_timeout(self.config["timeout"])
-
-        logger.info("创建新页面成功")
+        page = context.new_page()
+        page.set_default_timeout(self.config.get("timeout", 30000))
+        page.set_default_navigation_timeout(self.config.get("timeout", 30000))
         return page
 
-    def take_screenshot(self, page: Page, name: str = None, full_page: bool = False) -> Optional[Path]:
-        """截图"""
-        try:
-            screenshot_dir = settings.SCREENSHOTS_DIR
-            screenshot_dir.mkdir(parents=True, exist_ok=True)
-
-            if name is None:
-                import time
-                name = f"screenshot_{int(time.time())}.png"
-
-            screenshot_path = screenshot_dir / name
-            page.screenshot(path=str(screenshot_path), full_page=full_page)
-
-            logger.info(f"截图已保存: {screenshot_path}")
-            return screenshot_path
-
-        except Exception as e:
-            logger.error(f"截图失败: {e}")
-            return None
-
     @contextmanager
-    def managed_page(self, **kwargs):
-        """
-        管理页面生命周期
-
-        Args:
-            **kwargs: 页面配置
-
-        Yields:
-            Page: Playwright 页面对象
-        """
-        page = None
+    def managed_page(self) -> Page:
+        page = self.new_page()
         try:
-            page = self.new_page(**kwargs)
             yield page
         finally:
-            if page:
-                page.close()
+            page.close()
+
+    # ---- utils ----
+
+    def save_storage_state(self, path: Optional[Path] = None):
+        if self._context:
+            save_path = path or self.config.get("storage_state_path")
+            if save_path:
+                self._context.storage_state(path=str(save_path))
 
 
-# 快捷函数
-def create_browser_manager(browser_type: str = "chromium", async_mode: bool = False, **kwargs):
-    """
-    创建浏览器管理器
+# =========================
+# 异步 BrowserManager
+# =========================
 
-    Args:
-        browser_type: 浏览器类型
-        async_mode: 是否异步模式
-        **kwargs: 浏览器配置
+class AsyncBrowserManager:
+    """生产级异步浏览器管理器"""
 
-    Returns:
-        浏览器管理器实例
-    """
-    if async_mode:
-        return AsyncBrowserManager(browser_type, **kwargs)
-    else:
-        return SyncBrowserManager(browser_type, **kwargs)
+    def __init__(self, **overrides):
+        self.config: Dict[str, Any] = {**settings.BROWSER_CONFIG, **overrides}
+        self.browser_type: str = self.config.get("browser_type", "chromium")
+        _validate_browser_type(self.browser_type)
 
+        self._playwright = None
+        self._browser: Optional[AsyncBrowser] = None
+        self._context: Optional[AsyncContext] = None
 
-# 全局浏览器管理器（单例）
-class BrowserManager:
-    """全局浏览器管理器（单例）"""
+    async def __aenter__(self):
+        await self.start()
+        return self
 
-    _instance = None
+    async def __aexit__(self, exc_type, exc_val, exc_tb):
+        await self.stop()
 
-    def __new__(cls):
-        if cls._instance is None:
-            cls._instance = super().__new__(cls)
-            cls._instance._sync_manager = None
-            cls._instance._async_manager = None
-        return cls._instance
+    async def start(self):
+        logger.info(f"启动浏览器(async): {self.browser_type}")
+        self._playwright = await async_playwright().start()
+        launcher = getattr(self._playwright, self.browser_type)
+        self._browser = await launcher.launch(**self._launch_options())
+        return self._browser
 
-    @property
-    def sync(self) -> SyncBrowserManager:
-        """获取同步浏览器管理器"""
-        if self._sync_manager is None:
-            self._sync_manager = SyncBrowserManager()
-        return self._sync_manager
+    async def stop(self):
+        for obj, action in (
+            (self._context, "close"),
+            (self._browser, "close"),
+            (self._playwright, "stop"),
+        ):
+            try:
+                if obj:
+                    await getattr(obj, action)()
+            except Exception as e:
+                logger.warning(f"资源清理异常: {e}")
+        self._context = self._browser = self._playwright = None
 
-    @property
-    def async_manager(self) -> AsyncBrowserManager:
-        """获取异步浏览器管理器"""
-        if self._async_manager is None:
-            self._async_manager = AsyncBrowserManager()
-        return self._async_manager
+    def _launch_options(self) -> Dict[str, Any]:
+        opts = {
+            "headless": self.config.get("headless", True),
+            "slow_mo": self.config.get("slow_mo", 0),
+            "timeout": self.config.get("timeout", 30000),
+            "devtools": self.config.get("devtools", False),
+        }
 
-    def get_sync_context(self):
-        """获取同步上下文管理器"""
-        return self.sync
+        args = list(self.config.get("browser_args", []))
+        scale = self.config.get("scale_factor", 1)
+        if scale != 1:
+            args.append(f"--force-device-scale-factor={scale}")
+        if args:
+            opts["args"] = args
 
-    def get_async_context(self):
-        """获取异步上下文管理器"""
-        return self.async_manager
+        if self.config.get("downloads_path"):
+            opts["downloads_path"] = self.config["downloads_path"]
 
+        return opts
 
-# 创建全局实例
-browser_manager = BrowserManager()
+    async def create_context(self, **kwargs) -> AsyncContext:
+        if not self._browser:
+            raise RuntimeError("浏览器未启动")
 
-if __name__ == "__main__":
-    # 测试同步模式
-    print("测试同步浏览器管理器...")
-    with SyncBrowserManager(headless=False) as manager:
-        page = manager.new_page()
-        page.goto("https://www.baidu.com")
-        print(f"页面标题: {page.title()}")
-        manager.take_screenshot(page, "test_sync.png")
+        storage = _normalize_storage_path(self.config.get("storage_state_path"))
 
-    # 测试异步模式
-    print("\n测试异步浏览器管理器...")
+        options = {
+            "viewport": self.config.get("viewport"),
+            "locale": self.config.get("locale"),
+            "accept_downloads": self.config.get("accept_downloads", True),
+            "ignore_https_errors": True,
+            **kwargs,
+        }
 
+        if storage:
+            options["storage_state"] = str(storage)
 
-    async def test_async():
-        async with AsyncBrowserManager(headless=True) as manager:
-            page = await manager.new_page()
-            await page.goto("https://www.google.com")
-            print(f"页面标题: {await page.title()}")
-            await manager.take_screenshot(page, "test_async.png")
+        self._context = await self._browser.new_context(**options)
+        self._context.set_default_timeout(self.config.get("timeout", 30000))
+        return self._context
 
+    async def new_page(self, context: Optional[AsyncContext] = None) -> AsyncPage:
+        if context is None:
+            if not self._context:
+                await self.create_context()
+            context = self._context
 
-    asyncio.run(test_async())
+        page = await context.new_page()
+        page.set_default_timeout(self.config.get("timeout", 30000))
+        page.set_default_navigation_timeout(self.config.get("timeout", 30000))
+        return page
+
+    async def save_storage_state(self, path: Optional[Path] = None):
+        if self._context:
+            save_path = path or self.config.get("storage_state_path")
+            if save_path:
+                await self._context.storage_state(path=str(save_path))
