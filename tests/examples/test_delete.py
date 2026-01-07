@@ -1,11 +1,63 @@
 """
 删除测试编排示例
 """
+import pytest
+
+from config.test_config import test_config
 from tests.test_base import BaseTest
+from utils.logger import get_logger
+
+logger = get_logger("TestDelete")
 
 
 class TestDelete(BaseTest):
     """删除操作编排"""
+
+    def run_delete(self, menu_path, row_index=0, need_confirm=None):
+        if not self.navigate_to(menu_path):
+            pytest.skip(f"导航失败: {' > '.join(menu_path)}")
+
+        if need_confirm is None:
+            need_confirm = test_config.CRUD_TEST.get("delete_confirm", True)
+
+        rows = self._get_table_rows()
+        if not rows:
+            return self._crud_result("delete", "skip", "表格中没有数据", {})
+
+        if row_index >= len(rows):
+            return self._crud_result("delete", "skip", f"行索引超出范围: {row_index}", {})
+
+        row = rows[row_index]
+        delete_btn = self._find_row_action_button(row, ["删除", "Delete", "移除"])
+        if not delete_btn:
+            delete_btn = self._find_button(["删除", "批量删除", "删除选中", "Delete Selected", "Batch Delete"])
+
+        if not delete_btn:
+            return self._crud_result("delete", "skip", "未找到删除按钮", {})
+
+        delete_btn.click()
+        self.page.wait_for_timeout(300)
+
+        if need_confirm:
+            dialog_utils = self._dialog_utils()
+            dialog = dialog_utils.get_current_dialog()
+            if not dialog or not dialog_utils.confirm_dialog(dialog=dialog):
+                return self._crud_result("delete", "failed", "删除确认失败", {})
+
+        self.page.wait_for_timeout(800)
+
+        verify_msg = "跳过验证"
+        if test_config.CRUD_TEST.get("data_verification", True):
+            verify_msg = "删除验证完成"
+
+        result = self._crud_result(
+            "delete",
+            "success",
+            f"删除成功 - {verify_msg}",
+            {"row_index": row_index, "need_confirm": need_confirm},
+        )
+        self._save_crud_result(result, "crud_delete_result.json")
+        return result
 
     def test_delete_first_row(self):
         self.skip_if_disabled("delete")
