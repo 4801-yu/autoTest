@@ -65,37 +65,60 @@ class GetTree:
             logger.error("No data found.")
             return []
 
+        def collect_leaf_nodes(node: Dict[str, Any]) -> List[Dict[str, Any]]:
+            children = node.get("children") or []
+            if not children:
+                return [node]
+            leaves = []
+            for child in children:
+                leaves.extend(collect_leaf_nodes(child))
+            return leaves
+
         def traverse_and_collect(nodes: List[Dict[str, Any]], parent_ids: List[str], parent_labels: List[str]):
             results = set()
+
             for item in nodes:
                 current_label = item.get("label", "")
                 current_id = item.get("id", "")
-
-                match = (
-                    (button == "all" and "查询" not in current_label)
-                    or (button != "all" and button in current_label)
-                )
-
                 children = item.get("children") or []
+
                 if children:
-                    results.update(traverse_and_collect(children, parent_ids + [current_id],
-                                                        parent_labels + [current_label]))
-                elif match:
                     query_id = None
-                    for sibling in nodes:
+                    for sibling in children:
                         if sibling.get("label") == "查询":
                             query_id = sibling.get("id")
                             break
 
-                    if not query_id:
-                        continue
+                    if query_id:
+                        for sibling in children:
+                            sibling_label = sibling.get("label", "")
+                            if sibling_label == "查询":
+                                continue
 
-                    full_path = parent_labels + [current_label]
-                    result = (
-                        tuple([*parent_ids, query_id, current_id]),
-                        tuple(full_path),
+                            match = (
+                                (button == "all" and "查询" not in sibling_label)
+                                or (button != "all" and button in sibling_label)
+                            )
+                            if not match:
+                                continue
+
+                            for leaf in collect_leaf_nodes(sibling):
+                                leaf_id = leaf.get("id", "")
+                                leaf_label = leaf.get("label", "")
+                                full_path = parent_labels + [current_label, leaf_label]
+                                result = (
+                                    tuple([*parent_ids, current_id, query_id, leaf_id]),
+                                    tuple(full_path),
+                                )
+                                results.add(result)
+
+                    results.update(
+                        traverse_and_collect(
+                            children,
+                            parent_ids + [current_id],
+                            parent_labels + [current_label],
+                        )
                     )
-                    results.add(result)
 
             return results
 
