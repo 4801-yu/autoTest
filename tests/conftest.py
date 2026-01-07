@@ -17,7 +17,6 @@ logger = get_logger("conftest")
 
 @pytest.fixture(scope="session")
 def browser_manager():
-    """浏览器管理器夹具（会话级别）"""
     manager = SyncBrowserManager()
     try:
         manager.start()

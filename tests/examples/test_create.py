@@ -12,6 +12,12 @@ logger = get_logger("TestCreate")
 
 class TestCreate(BaseTest):
     """新增操作编排"""
+    def test_create_product(self):
+        self.skip_if_disabled("create")
+
+        result = self.run_create(("基础数据","基础资料","物料列表"))
+        logger.info(f"新增数据: {result}")
+        assert result["status"] in {"success", "skip"}
 
     def run_create(self, menu_path, form_data=None, max_retries=None):
         if not self.navigate_to(menu_path):
@@ -72,8 +78,4 @@ class TestCreate(BaseTest):
 
         return self._crud_result("create", "failed", f"新增操作重试 {retries} 次均失败", {})
 
-    def test_create_product(self):
-        self.skip_if_disabled("create")
 
-        result = self.run_create(("系统管理", "产品管理"))
-        assert result["status"] in {"success", "skip"}

@@ -114,3 +114,64 @@ navigating to "http://localhost:8080/", waiting until "load"
 2026-01-06 16:05:39 - conftest - INFO - 开始测试: test_export_data
 2026-01-06 16:05:42 - TestBase - INFO - 开始测试: test_export_data
 2026-01-06 16:10:46 - BrowserManager - INFO - 启动浏览器: chromium
+2026-01-06 19:48:19 - BrowserManager - INFO - 启动浏览器: chromium
+2026-01-06 19:48:48 - conftest - INFO - 开始测试: test_create_product
+2026-01-06 19:48:50 - TestBase - INFO - 开始测试: test_create_product
+2026-01-06 19:48:54 - BasePage - INFO - 已导航到页面: http://192.168.3.201:5088/login
+2026-01-06 19:49:04 - BaseTester - INFO - 导航到页面: 系统管理 > 产品管理
+2026-01-06 19:49:11 - BaseTester - WARNING - 无法点击菜单项: 产品管理
+2026-01-06 19:49:11 - TestBase - ERROR - 导航失败: 系统管理 > 产品管理
+2026-01-06 19:49:11 - TestBase - INFO - 测试完成: test_create_product，耗时: 21.14s
+2026-01-06 19:49:11 - conftest - INFO - 测试完成: test_create_product
+2026-01-07 09:43:50 - GET_TREE_DATA - ERROR - File C:\pyProjects\autoTest\resources\permissions.json not found.
+2026-01-07 09:43:50 - GET_TREE_DATA - ERROR - No data found.
+2026-01-07 09:44:39 - BrowserManager - INFO - 启动浏览器: chromium
+2026-01-07 09:44:41 - conftest - INFO - 开始测试: test_create_product
+2026-01-07 09:44:42 - TestBase - INFO - 开始测试: test_create_product
+2026-01-07 09:44:42 - TestBase - INFO - 导航到页面: 系统管理 > 产品管理
+2026-01-07 09:44:48 - TestBase - WARNING - 无法点击菜单项: 产品管理
+2026-01-07 09:44:48 - TestBase - ERROR - 导航失败: 系统管理 > 产品管理
+2026-01-07 09:44:48 - TestBase - INFO - 测试完成: test_create_product，耗时: 6.17s
+2026-01-07 09:44:48 - conftest - INFO - 测试完成: test_create_product
+2026-01-07 09:46:25 - GET_TREE_DATA - ERROR - File C:\pyProjects\autoTest\resources\trees\permissions.json not found.
+2026-01-07 09:46:25 - GET_TREE_DATA - ERROR - No data found.
+2026-01-07 09:46:43 - GET_TREE_DATA - INFO - 查询与子节点的对应关系：[]
+2026-01-07 09:53:56 - BrowserManager - INFO - 启动浏览器: chromium
+2026-01-07 09:53:57 - conftest - INFO - 开始测试: test_create_product
+2026-01-07 09:53:59 - TestBase - INFO - 开始测试: test_create_product
+2026-01-07 09:53:59 - TestBase - INFO - 导航到页面: 基础数据 > 基础资料 > 物料列表
+2026-01-07 09:54:08 - TestBase - INFO - 页面导航成功
+2026-01-07 09:54:08 - TestBase - INFO - 已导航到: 基础数据 > 基础资料 > 物料列表
+2026-01-07 09:54:08 - TestCreate - INFO - 第 1 次尝试新增操作
+2026-01-07 09:54:16 - FormHandler - INFO - 智能填充了 8 个字段
+2026-01-07 09:54:26 - TableUtils - INFO - 获取到 19 行表格数据
+2026-01-07 09:54:26 - TestBase - INFO - 测试结果已保存: C:\pyProjects\autoTest\reports\crud_create_result.json
+2026-01-07 09:54:26 - TestBase - INFO - 测试完成: test_create_product，耗时: 26.92s
+2026-01-07 09:54:26 - conftest - INFO - 测试完成: test_create_product
+2026-01-07 09:55:06 - BrowserManager - INFO - 启动浏览器: chromium
+2026-01-07 09:55:07 - conftest - INFO - 开始测试: test_create_product
+2026-01-07 09:55:09 - TestBase - INFO - 开始测试: test_create_product
+2026-01-07 09:55:09 - TestBase - INFO - 导航到页面: 基础数据 > 基础资料 > 物料列表
+2026-01-07 09:55:16 - TestBase - INFO - 页面导航成功
+2026-01-07 09:55:16 - TestBase - INFO - 已导航到: 基础数据 > 基础资料 > 物料列表
+2026-01-07 09:55:16 - TestCreate - INFO - 第 1 次尝试新增操作
+2026-01-07 09:55:23 - FormHandler - INFO - 智能填充了 8 个字段
+2026-01-07 09:55:31 - TableUtils - INFO - 获取到 19 行表格数据
+2026-01-07 09:55:31 - TestBase - INFO - 测试结果已保存: C:\pyProjects\autoTest\reports\crud_create_result.json
+2026-01-07 09:55:31 - TestBase - INFO - 测试完成: test_create_product，耗时: 22.39s
+2026-01-07 09:55:31 - conftest - INFO - 测试完成: test_create_product
+2026-01-07 09:59:57 - GET_TREE_DATA - INFO - 查询与子节点的对应关系：[]
+2026-01-07 10:02:41 - GET_TREE_DATA - INFO - 查询与子节点的对应关系：[]
+2026-01-07 10:17:16 - BrowserManager - INFO - 启动浏览器: chromium
+2026-01-07 10:17:18 - conftest - INFO - 开始测试: test_create_product
+2026-01-07 10:17:20 - TestBase - INFO - 开始测试: test_create_product
+2026-01-07 10:17:20 - TestBase - INFO - 导航到页面: 基础数据 > 基础资料 > 物料列表
+2026-01-07 10:17:29 - TestBase - INFO - 页面导航成功
+2026-01-07 10:17:29 - TestBase - INFO - 已导航到: 基础数据 > 基础资料 > 物料列表
+2026-01-07 10:17:29 - TestCreate - INFO - 第 1 次尝试新增操作
+2026-01-07 10:17:37 - FormHandler - INFO - 智能填充了 8 个字段
+2026-01-07 10:17:46 - TableUtils - INFO - 获取到 19 行表格数据
+2026-01-07 10:17:46 - TestBase - INFO - 测试结果已保存: C:\pyProjects\autoTest\reports\crud_create_result.json
+2026-01-07 10:17:46 - TestBase - INFO - 测试完成: test_create_product，耗时: 25.51s
+2026-01-07 10:17:46 - conftest - INFO - 测试完成: test_create_product
+2026-01-07 10:27:29 - GET_TREE_DATA - INFO - 查询与子节点的对应关系：[]

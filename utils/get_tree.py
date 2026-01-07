@@ -22,88 +22,73 @@ class GetTree:
             logger.error(f"File {file_name} not found.")
             return None
 
-    def _normalize_path(self, segments: Iterable[str]) -> Tuple[str, ...]:
-        return tuple(segment for segment in segments if segment)
+    def collect_menu_query_and_action(
+        self,
+        action_name: str = "all",
+    ) -> List[Tuple[str, str, str]]:
+        """
+        返回：
+        (完整menuName路径, query_path, action_path)
 
-    def get_tree(self) -> List[Tuple[str, ...]]:
+        action_name:
+          - "all"      → 使用同层级最后一个子节点
+          - 其他字符串 → 使用 menuName 包含 action_name 的按钮（如“编辑”“新增”）
+        """
         data = self._get_data()
         if not data:
             logger.error("No data found.")
             return []
 
-        paths: List[Tuple[str, ...]] = []
+        results: List[Tuple[str, str, str]] = []
 
-        def dfs(node: Dict[str, Any], current_path: List[str]):
-            label = node.get("label", "")
-            node_id = node.get("id", "")
-            new_path = current_path + [label]
+        def is_leaf(n: Dict[str, Any]) -> bool:
+            return not (n.get("children") or [])
 
-            if not node.get("children"):
-                if "导出" in label and "export" not in node_id.lower():
-                    logger.error(f"❌❌❌ 权限错误,id,node:{(node_id, label)}")
-                    return
+        def dfs(node: Dict[str, Any], menu_stack: List[str]):
+            name = node.get("menuName", "") or ""
+            children = node.get("children") or []
+            current_stack = menu_stack + ([name] if name else [])
 
-                if "导出" in label and "export" in node_id:
-                    new_path = new_path[:-1] + [node_id]
-
-                paths.append(self._normalize_path(new_path))
-                return
-
-            for child in node.get("children", []):
-                dfs(child, new_path)
-
-        for item in data:
-            dfs(item, [])
-
-        logger.info(f"页面的所有查询的路由为：{paths}")
-        return paths
-
-    def collect_query_relations(self, button: str = "all") -> List[Tuple[str, ...]]:
-        """收集 '查询' 与同层级子节点的映射"""
-        data = self._get_data()
-        if not data:
-            logger.error("No data found.")
-            return []
-
-        def traverse_and_collect(nodes: List[Dict[str, Any]], parent_ids: List[str], parent_labels: List[str]):
-            results = set()
-            for item in nodes:
-                current_label = item.get("label", "")
-                current_id = item.get("id", "")
-
-                match = (
-                    (button == "all" and "查询" not in current_label)
-                    or (button != "all" and button in current_label)
-                )
-
-                children = item.get("children") or []
-                if children:
-                    results.update(traverse_and_collect(children, parent_ids + [current_id],
-                                                        parent_labels + [current_label]))
-                elif match:
-                    query_id = None
-                    for sibling in nodes:
-                        if sibling.get("label") == "查询":
-                            query_id = sibling.get("id")
-                            break
-
-                    if not query_id:
-                        continue
-
-                    full_path = parent_labels + [current_label]
-                    result = (
-                        tuple([*parent_ids, query_id, current_id]),
-                        tuple(full_path),
+            if children:
+                # 按钮层：children 全是叶子
+                if all(is_leaf(c) for c in children):
+                    # 同层级“查询”
+                    query_child = next(
+                        (c for c in children if c.get("menuName") == "查询"),
+                        None,
                     )
-                    results.add(result)
+                    if not query_child or not query_child.get("path"):
+                        return
 
-            return results
+                    # ⭐ 行为按钮选择规则
+                    if action_name == "all":
+                        action_child = children[-1]
+                    else:
+                        action_child = next(
+                            (
+                                c
+                                for c in children
+                                if action_name in (c.get("menuName") or "")
+                            ),
+                            None,
+                        )
 
-        relations = sorted(traverse_and_collect(data, [], []))
-        logger.info(f"查询与子节点的对应关系：{relations}")
-        return relations
+                    if action_child and action_child.get("path"):
+                        full_menu = "-".join([s for s in current_stack if s])
+                        results.append(
+                            (full_menu, query_child["path"], action_child["path"])
+                        )
+
+                # 继续递归（菜单层）
+                for c in children:
+                    dfs(c, current_stack)
+
+        for root in data:
+            dfs(root, [])
+
+        return results
 
 
 if __name__ == '__main__':
-    paths = GetTree("permission-tree.json").collect_query_relations("新增")
+    paths = GetTree("permission-tree.json").collect_menu_query_and_action()
     print(paths)
