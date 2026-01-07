@@ -5,7 +5,7 @@ from typing import Any, Dict, List, Optional, Tuple, Iterable
 from utils.logger import get_logger
 
 logger = get_logger("GET_TREE_DATA")
-file_path = Path(__file__).parent.parent / "resources"
+file_path = Path(__file__).parent.parent / "resources" / "trees"
 
 
 class GetTree:
@@ -65,7 +65,7 @@ class GetTree:
             logger.error("No data found.")
             return []
 
-        def traverse_and_collect(nodes: List[Dict[str, Any]], parent_labels: List[str]):
+        def traverse_and_collect(nodes: List[Dict[str, Any]], parent_ids: List[str], parent_labels: List[str]):
             results = set()
             for item in nodes:
                 current_label = item.get("label", "")
@@ -76,24 +76,34 @@ class GetTree:
                     or (button != "all" and button in current_label)
                 )
 
-                if item.get("children"):
-                    results.update(traverse_and_collect(item["children"], parent_labels + [current_id]))
+                children = item.get("children") or []
+                if children:
+                    results.update(traverse_and_collect(children, parent_ids + [current_id],
+                                                        parent_labels + [current_label]))
                 elif match:
+                    query_id = None
                     for sibling in nodes:
                         if sibling.get("label") == "查询":
-                            result = (
-                                f"{', '.join(parent_labels)}, {sibling.get('id')}, {current_id}, {current_label}"
-                            )
-                            data_list = [x.strip() for x in result.split(",")]
-                            results.add(tuple(data_list))
+                            query_id = sibling.get("id")
+                            break
+
+                    if not query_id:
+                        continue
+
+                    full_path = parent_labels + [current_label]
+                    result = (
+                        tuple([*parent_ids, query_id, current_id]),
+                        tuple(full_path),
+                    )
+                    results.add(result)
 
             return results
 
-        relations = sorted(traverse_and_collect(data, []))
+        relations = sorted(traverse_and_collect(data, [], []))
         logger.info(f"查询与子节点的对应关系：{relations}")
         return relations
 
 
 if __name__ == '__main__':
-    paths = GetTree("permissions.json").collect_query_relations("新增")
+    paths = GetTree("permission-tree.json").collect_query_relations("新增")
     print(paths)
