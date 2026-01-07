@@ -1,10 +1,10 @@
 """
 更新测试编排示例
 """
-from tests.examples.test_crud import CRUDOrchestrator
+from tests.test_base import BaseTest
 
 
-class TestUpdate(CRUDOrchestrator):
+class TestUpdate(BaseTest):
     """更新操作编排"""
 
     def test_update_first_row(self):

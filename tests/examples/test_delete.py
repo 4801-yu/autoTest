@@ -1,10 +1,10 @@
 """
 删除测试编排示例
 """
-from tests.examples.test_crud import CRUDOrchestrator
+from tests.test_base import BaseTest
 
 
-class TestDelete(CRUDOrchestrator):
+class TestDelete(BaseTest):
     """删除操作编排"""
 
     def test_delete_first_row(self):

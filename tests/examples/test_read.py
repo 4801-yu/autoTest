@@ -1,10 +1,10 @@
 """
 查询测试编排示例
 """
-from tests.examples.test_crud import CRUDOrchestrator
+from tests.test_base import BaseTest
 
 
-class TestRead(CRUDOrchestrator):
+class TestRead(BaseTest):
     """查询操作编排"""
 
     def test_read_product(self):

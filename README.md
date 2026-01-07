@@ -27,7 +27,6 @@ project/
 │ ├── conftest.py # pytest 夹具配置
 │ ├── test_base.py # 基础测试类
 │ ├── examples/ # 测试用例示例
-│    │ ├── test_crud.py # CRUD 编排基类
 │    │ ├── test_create.py # 新增功能测试
 │    │ ├── test_read.py # 查询功能测试
 │    │ ├── test_update.py # 更新功能测试
@@ -63,13 +62,7 @@ project/
 │ │ ├── form_handler.py # 表单处理器
 │ │ ├── form_utils.py # 表单工具
 │ │ ├── table_utils.py # 表格工具
-│ │ ├── dialog_utils.py # 弹窗工具
-│ │ └── testing/ # UI 测试能力
-│ │   ├── base_tester.py # 基础测试器
-│ │   ├── create_tester.py # 创建测试器
-│ │   ├── read_tester.py # 查询测试器
-│ │   ├── update_tester.py # 更新测试器
-│ │   └── delete_tester.py # 删除测试器
+│ │ └── dialog_utils.py # 弹窗工具
 │ ├── api/ # API 相关
 │ │ ├── init.py
 │ │ ├── api_client.py # API 客户端

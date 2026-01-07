@@ -17,7 +17,6 @@ $dirs = @(
   "utils/element",
   "utils/data",
   "utils/ui",
-  "utils/ui/testing",
   "utils/api",
 
   # data
@@ -60,7 +59,6 @@ $initDirs = @(
   "utils/element",
   "utils/data",
   "utils/ui",
-  "utils/ui/testing",
   "utils/api",
   "data"
 )
@@ -83,10 +81,11 @@ $files = @(
   # tests
   "tests/conftest.py",
   "tests/test_base.py",
-  "tests/test_save.py",
-  "tests/test_crud.py",
-  "tests/test_query.py",
-  "tests/test_export.py",
+  "tests/examples/test_create.py",
+  "tests/examples/test_read.py",
+  "tests/examples/test_update.py",
+  "tests/examples/test_delete.py",
+  "tests/examples/test_export.py",
 
   # pages
   "tests/pages/base_page.py",
@@ -115,11 +114,6 @@ $files = @(
   "utils/ui/form_utils.py",
   "utils/ui/table_utils.py",
   "utils/ui/dialog_utils.py",
-  "utils/ui/testing/base_tester.py",
-  "utils/ui/testing/create_tester.py",
-  "utils/ui/testing/read_tester.py",
-  "utils/ui/testing/update_tester.py",
-  "utils/ui/testing/delete_tester.py",
 
   # utils - api
   "utils/api/api_client.py",

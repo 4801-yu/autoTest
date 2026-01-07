@@ -1,10 +1,10 @@
 """
 新增测试编排示例
 """
-from tests.examples.test_crud import CRUDOrchestrator
+from tests.test_base import BaseTest
 
 
-class TestCreate(CRUDOrchestrator):
+class TestCreate(BaseTest):
     """新增操作编排"""
 
     def test_create_product(self):
