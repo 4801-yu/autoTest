@@ -138,20 +138,30 @@ def with_menu(func: Callable) -> Callable:
     """
     菜单导航装饰器
 
-    要求测试函数签名包含 (self, page, finder, path)
+    支持 path/menu_path 作为参数传入。
     """
 
     @wraps(func)
-    def wrapper(self, page, finder, path, *args, **kwargs):
-        from tests.test_base import BaseTest
-        if hasattr(self, '_navigate_to'):
-            self._navigate_to(finder, path)
-        elif hasattr(BaseTest, '_navigate_to'):
-            BaseTest._navigate_to(finder, path)
-        else:
-            logger.warning("未找到 _navigate_to 方法，跳过菜单导航")
+    def wrapper(self, *args, **kwargs):
+        menu_path = kwargs.get("menu_path") or kwargs.get("path")
 
-        return func(self, page, finder, path, *args, **kwargs)
+        if menu_path is None and args:
+            if hasattr(args[0], "goto") and len(args) >= 3:
+                menu_path = args[2]
+            elif isinstance(args[0], (list, tuple)):
+                menu_path = args[0]
+
+        if menu_path is not None:
+            if hasattr(self, "navigate_to"):
+                self.navigate_to(menu_path)
+            elif hasattr(self, "_navigate_to_page"):
+                self._navigate_to_page(menu_path)
+            else:
+                logger.warning("未找到 navigate_to 方法，跳过菜单导航")
+        else:
+            logger.warning("未提供菜单路径，跳过菜单导航")
+
+        return func(self, *args, **kwargs)
 
     return wrapper
 
