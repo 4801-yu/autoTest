@@ -7,7 +7,7 @@ from typing import Dict, Tuple, Optional, Any, List
 from playwright.sync_api import Page, Locator
 
 from .base_tester import BaseCRUDTester
-from .form_handler import FormHandler
+from utils.ui.form_handler import FormHandler
 from utils.element.element_finder import ElementFinder
 from utils.logger import get_logger
 from config.test_config import test_config

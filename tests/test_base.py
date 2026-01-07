@@ -8,7 +8,7 @@ from playwright.sync_api import Page
 from config.settings import settings
 from config.test_config import test_config
 from utils.logger import get_logger
-from utils.crud.base_tester import create_crud_tester
+from utils.ui.testing.base_tester import create_crud_tester
 from utils.element.element_actions import ElementActions
 from utils.decorators import screenshot_on_failure
 

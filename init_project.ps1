@@ -15,9 +15,9 @@ $dirs = @(
   "utils",
   "utils/browser",
   "utils/element",
-  "utils/crud",
   "utils/data",
   "utils/ui",
+  "utils/ui/testing",
   "utils/api",
 
   # data
@@ -58,9 +58,9 @@ $initDirs = @(
   "utils",
   "utils/browser",
   "utils/element",
-  "utils/crud",
   "utils/data",
   "utils/ui",
+  "utils/ui/testing",
   "utils/api",
   "data"
 )
@@ -105,25 +105,21 @@ $files = @(
   "utils/element/element_actions.py",
   "utils/element/wait_strategies.py",
 
-  # utils - crud
-  "utils/crud/base_tester.py",
-  "utils/crud/create_tester.py",
-  "utils/crud/read_tester.py",
-  "utils/crud/update_tester.py",
-  "utils/crud/delete_tester.py",
-  "utils/crud/form_handler.py",
-  "utils/crud/data_generator.py",
-  "utils/crud/validator.py",
-
   # utils - data
   "utils/data/data_loader.py",
   "utils/data/data_generator.py",
   "utils/data/data_validator.py",
 
   # utils - ui
+  "utils/ui/form_handler.py",
   "utils/ui/form_utils.py",
   "utils/ui/table_utils.py",
   "utils/ui/dialog_utils.py",
+  "utils/ui/testing/base_tester.py",
+  "utils/ui/testing/create_tester.py",
+  "utils/ui/testing/read_tester.py",
+  "utils/ui/testing/update_tester.py",
+  "utils/ui/testing/delete_tester.py",
 
   # utils - api
   "utils/api/api_client.py",

@@ -27,9 +27,11 @@ project/
 │ ├── conftest.py # pytest 夹具配置
 │ ├── test_base.py # 基础测试类
 │ ├── examples/ # 测试用例示例
-│    │ ├── test_save.py # 新增功能测试
-│    │ ├── test_crud.py # CRUD 综合测试
-│    │ ├── test_query.py # 查询功能测试
+│    │ ├── test_crud.py # CRUD 编排基类
+│    │ ├── test_create.py # 新增功能测试
+│    │ ├── test_read.py # 查询功能测试
+│    │ ├── test_update.py # 更新功能测试
+│    │ ├── test_delete.py # 删除功能测试
 │    │ ├── test_export.py # 导出功能测试
 │ ├── pages/ # 页面对象模型
 │ │ ├── init.py
@@ -51,16 +53,6 @@ project/
 │ │ ├── element_finder.py # 元素查找器
 │ │ ├── element_actions.py # 元素操作
 │ │ └── wait_strategies.py # 等待策略
-│ ├── crud/ # CRUD 操作相关
-│ │ ├── init.py
-│ │ ├── base_tester.py # 基础测试器
-│ │ ├── create_tester.py # 创建测试器
-│ │ ├── read_tester.py # 查询测试器
-│ │ ├── update_tester.py # 更新测试器
-│ │ ├── delete_tester.py # 删除测试器
-│ │ ├── form_handler.py # 表单处理器
-│ │ ├── data_generator.py # 数据生成器
-│ │ └── validator.py # 数据验证器
 │ ├── data/ # 数据相关
 │ │ ├── init.py
 │ │ ├── data_loader.py # 数据加载器
@@ -68,9 +60,16 @@ project/
 │ │ └── data_validator.py # 数据验证器
 │ ├── ui/ # UI 相关
 │ │ ├── init.py
+│ │ ├── form_handler.py # 表单处理器
 │ │ ├── form_utils.py # 表单工具
 │ │ ├── table_utils.py # 表格工具
-│ │ └── dialog_utils.py # 弹窗工具
+│ │ ├── dialog_utils.py # 弹窗工具
+│ │ └── testing/ # UI 测试能力
+│ │   ├── base_tester.py # 基础测试器
+│ │   ├── create_tester.py # 创建测试器
+│ │   ├── read_tester.py # 查询测试器
+│ │   ├── update_tester.py # 更新测试器
+│ │   └── delete_tester.py # 删除测试器
 │ ├── api/ # API 相关
 │ │ ├── init.py
 │ │ ├── api_client.py # API 客户端

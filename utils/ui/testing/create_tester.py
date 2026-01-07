@@ -9,7 +9,7 @@ from utils.element.element_finder import ElementFinder, create_element_finder
 from utils.logger import get_logger
 from config.test_config import test_config
 from .base_tester import BaseCRUDTester
-from .form_handler import FormHandler
+from utils.ui.form_handler import FormHandler
 
 logger = get_logger("CreateTester")
 

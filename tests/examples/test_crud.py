@@ -7,7 +7,7 @@ import pytest
 
 from config.test_config import test_config
 from tests.test_base import BaseTest
-from utils.crud import (
+from utils.ui.testing import (
     create_create_tester,
     create_read_tester,
     create_update_tester,
