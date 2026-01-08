@@ -40,8 +40,8 @@ def page(browser_context) -> Page:
     page = browser_context.new_page()
 
     # 设置默认超时
-    page.set_default_timeout(settings.TEST_CONFIG.get("timeout", 30000))
-    page.set_default_navigation_timeout(settings.TEST_CONFIG.get("timeout", 30000))
+    page.set_default_timeout(test_config.TEST_CONFIG.get("timeout", 30000))
+    page.set_default_navigation_timeout(test_config.TEST_CONFIG.get("timeout", 30000))
 
     yield page
 

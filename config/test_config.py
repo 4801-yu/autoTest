@@ -1,21 +1,23 @@
-"""
-测试专用配置
-"""
-from .settings import settings
+# config/test_config.py
+from __future__ import annotations
+
+from pathlib import Path
+from config.settings import settings
 
 
 class TestConfig:
-    """测试配置类"""
-
-    # 测试执行配置
-    EXECUTION = {
-        "max_workers": 4,  # 最大并行数
-        "test_timeout": 300,  # 单个测试超时时间（秒）
-        "retry_failed": 1,  # 失败重试次数
-        "shuffle_tests": False,  # 是否随机执行测试
+    # 兼容 BaseTest.wait_for_loading 读取
+    TEST_CONFIG = {
+        "wait_timeout": 5000,
     }
 
-    # 报告配置
+    EXECUTION = {
+        "max_workers": 4,
+        "test_timeout": 300,
+        "retry_failed": 1,
+        "shuffle_tests": False,
+    }
+
     REPORT = {
         "html_report": True,
         "json_report": True,
@@ -25,23 +27,20 @@ class TestConfig:
         "report_theme": "standard",
     }
 
-    # 截图配置
     SCREENSHOT = {
         "on_failure": True,
         "on_success": False,
         "on_skip": False,
-        "full_page": False,
-        "quality": 85,  # 图片质量
+        "full_page": True,
+        "quality": 85,
     }
 
-    # 断言配置
     ASSERT = {
-        "soft_assert": False,  # 是否启用软断言
-        "assert_timeout": 5000,  # 断言超时时间
-        "ignore_errors": [],  # 忽略的错误类型
+        "soft_assert": False,
+        "assert_timeout": 5000,
+        "ignore_errors": [],
     }
 
-    # CRUD 测试配置
     CRUD_TEST = {
         "enable_create": True,
         "enable_read": True,
@@ -52,19 +51,18 @@ class TestConfig:
         "data_verification": True,
     }
 
-    # 路径配置
-    PATHS = {
-        "test_data": str(settings.DATA_DIR / "test_data"),
-        "fixtures": str(settings.DATA_DIR / "fixtures"),
-        "schemas": str(settings.DATA_DIR / "schemas"),
-        "reports": str(settings.REPORTS_DIR),
-        "screenshots": str(settings.SCREENSHOTS_DIR),
+    # 兼容 BaseTest._save_crud_result
+    _PATH_MAP = {
+        "reports": settings.RESULTS_DIR,      # 结果 JSON
+        "logs": settings.LOGS_DIR,
+        "screenshots": settings.SCREENSHOTS_DIR,
+        "exports": settings.EXPORTS_DIR,
     }
 
-    @classmethod
-    def get_path(cls, path_type: str) -> str:
-        """获取路径"""
-        return cls.PATHS.get(path_type, "")
+    def get_path(self, key: str) -> Path:
+        if key not in self._PATH_MAP:
+            raise KeyError(f"未知路径 key={key}, 支持: {list(self._PATH_MAP.keys())}")
+        return self._PATH_MAP[key]
 
 
 test_config = TestConfig()

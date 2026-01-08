@@ -1,0 +1,16 @@
+cases:
+  - name: create_material_duplicate_demo
+    open_button_text: "新增"
+    dialog_aria_label: "新增"
+    submit_text: "确定"
+    form:
+      物料编码: "5"
+      物料名称: "自动化物料-5"
+      物料规格: "Spec-5"
+      物料种类: "原料"
+      计量单位: "kg"
+      有效期: 10
+      静置时长/h: 1
+      备注: "autotest"
+      启用状态: true
+    expect_error_contains: "已存在"

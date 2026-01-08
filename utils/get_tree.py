@@ -30,9 +30,9 @@ class GetTree:
         返回：
         (完整menuName路径, query_path, action_path)
 
-        action_name:
-          - "all"      → 使用同层级最后一个子节点
-          - 其他字符串 → 使用 menuName 包含 action_name 的按钮（如“编辑”“新增”）
+        query_path：取“当前页面节点 menuName 在路径中第一次出现的节点 path”
+        例如 full_menu = 基础数据-基础资料-客户列表-客户列表
+        则 query_path 取第一个“客户列表”的 path（而不是按钮“查询”的 path）
         """
         data = self._get_data()
         if not data:
@@ -44,23 +44,39 @@ class GetTree:
         def is_leaf(n: Dict[str, Any]) -> bool:
             return not (n.get("children") or [])
 
-        def dfs(node: Dict[str, Any], menu_stack: List[str]):
-            name = node.get("menuName", "") or ""
+        def first_occurrence_path(
+            stack: List[Tuple[str, str]],
+            target_name: str,
+            fallback_path: str,
+        ) -> str:
+            """
+            在 stack 中找到 target_name 第一次出现的 path；否则用 fallback_path
+            """
+            for name, path in stack:
+                if name == target_name and path:
+                    return path
+            return fallback_path or ""
+
+        def dfs(node: Dict[str, Any], stack: List[Tuple[str, str]]):
+            name = (node.get("menuName") or "").strip()
+            node_path = (node.get("path") or "").strip()
             children = node.get("children") or []
-            current_stack = menu_stack + ([name] if name else [])
+
+            new_stack = stack + ([(name, node_path)] if name else [])
 
             if children:
                 # 按钮层：children 全是叶子
                 if all(is_leaf(c) for c in children):
-                    # 同层级“查询”
-                    query_child = next(
-                        (c for c in children if c.get("menuName") == "查询"),
-                        None,
+                    # 你要的 query_path：取“第一个同名菜单节点”的 path（例如第一个 客户列表）
+                    query_path = first_occurrence_path(
+                        stack=new_stack,
+                        target_name=name,
+                        fallback_path=node_path,
                     )
-                    if not query_child or not query_child.get("path"):
+                    if not query_path:
                         return
 
-                    # ⭐ 行为按钮选择规则
+                    # 行为按钮选择
                     if action_name == "all":
                         action_child = children[-1]
                     else:
@@ -68,20 +84,19 @@ class GetTree:
                             (
                                 c
                                 for c in children
-                                if action_name in (c.get("menuName") or "")
+                                if action_name in ((c.get("menuName") or "").strip())
                             ),
                             None,
                         )
 
-                    if action_child and action_child.get("path"):
-                        full_menu = "-".join([s for s in current_stack if s])
-                        results.append(
-                            (full_menu, query_child["path"], action_child["path"])
-                        )
+                    action_path = (action_child.get("path") or "").strip() if action_child else ""
+                    if action_path:
+                        full_menu = "-".join([n for n, _ in new_stack if n])
+                        results.append((full_menu, query_path, action_path))
 
-                # 继续递归（菜单层）
+                # 继续递归
                 for c in children:
-                    dfs(c, current_stack)
+                    dfs(c, new_stack)
 
         for root in data:
             dfs(root, [])

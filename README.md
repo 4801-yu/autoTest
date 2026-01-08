@@ -1,59 +1,3 @@
-# 自动化测试框架
-
-✨ 核心特性
-
-🚀 现代化技术栈
-
-Playwright（同步 API）
-
-pytest + fixture 驱动
-
-支持并发执行（pytest-xdist）
-
-🎨 多前端框架适配
-
-Element UI / Element Plus
-
-Ant Design
-
-VXE Table
-
-支持混合页面
-
-🧠 零/极少页面配置
-
-运行时扫描页面结构
-
-自动识别字段、控件类型、必填规则
-
-自动推断表格列与校验提示
-
-🧩 通用输入控件测试体系
-
-必填校验（正向 / 负向）
-
-文本 / 数字 / 日期 / 下拉 / 树形控件
-
-边界值 / 非法值 / 清空 / 搜索
-
-可批量参数化执行
-
-🔧 智能元素定位
-
-多策略定位（文本 / 结构 / role / fallback）
-
-自动重试与等待策略
-
-有效降低 UI 波动带来的失败率
-
-🔄 自修复执行机制
-
-保存失败 → 读取校验提示 → 自动补齐字段 → 重试
-
-适配动态必填、后端校验规则
-
-📊 完整验证链路
-
 UI 行为验证
 
 表格回显验证
@@ -78,15 +22,15 @@ Allure 集成
 
 🧱 整体架构设计
 
-框架采用 四层解耦架构：
+框架采用四层解耦架构（当前重构阶段以分层目录为准）：
 
-tests（测试表达层）
+CaseSpec 数据驱动层（resources/cases + tests/specs）
    ↑
-engine（用例引擎层）
+业务能力编排层（flows）
    ↑
-introspect（UI 自发现层）
+UI 组件能力层（utils/ui）
    ↑
-utils（基础能力层）
+Core 基础设施层（utils/browser、utils/element、utils/form 等）
 
 ## 项目结构
 project/
@@ -107,23 +51,17 @@ project/
 │   │   ├── data_fixtures.py        # 测试数据
 │   │   └── ui_fixtures.py          # UIContext / input_runner
 │   │
-│   ├── specs/                      # 生产级测试用例
-│   │   ├── crud/                   # CRUD 流程用例
-│   │   │   ├── test_create.py
-│   │   │   ├── test_read.py
-│   │   │   ├── test_update.py
-│   │   │   ├── test_delete.py
-│   │   │   └── test_export.py
-│   │   │
-│   │   └── inputs/                 # 输入控件通用用例体系
-│   │       ├── test_required.py    # 必填字段验证
-│   │       ├── test_text.py        # 文本输入
-│   │       ├── test_numeric.py     # 数字输入
-│   │       ├── test_date.py        # 日期/时间
-│   │       ├── test_select_single.py
-│   │       ├── test_select_multi.py
-│   │       ├── test_tree_select.py
-│   │       └── test_clear.py
+│   ├── specs/                      # CaseSpec 测试入口
+│   │   ├── test_case_query.py
+│   │   ├── test_case_create.py
+│   │   ├── test_case_update.py
+│   │   ├── test_case_delete.py
+│   │   ├── test_case_query_config.py
+│   │   └── test_case_components.py
+│   │
+│   ├── smoke/                      # 冒烟测试
+│   │   ├── test_smoke_main_paths.py
+│   │   └── test_smoke_crud.py
 │   │
 │   └── examples/                   # 示例/演示用例（默认不跑）
 │       ├── demo_create.py
@@ -146,6 +84,12 @@ project/
 │   │   ├── form_utils.py
 │   │   ├── table_utils.py
 │   │   └── dialog_utils.py
+│   │   ├── query_panel.py
+│   │   ├── table.py
+│   │   ├── dialog.py
+│   │   ├── notification.py
+│   │   ├── form_controls/
+│   │   └── asserts/
 │   │
 │   ├── introspect/                 # UI 自发现层（新增）
 │   │   ├── field_scanner.py        # 字段/控件/必填扫描
@@ -171,10 +115,35 @@ project/
 │   ├── helpers.py
 │   └── constants.py
 │
-├── data/
-│   ├── test_data/
-│   ├── fixtures/
-│   └── schemas/
+├── flows/                          # 业务能力编排层
+│   ├── create_flow.py
+│   ├── update_flow.py
+│   ├── delete_flow.py
+│   ├── query_flow.py
+│   └── query_config_flow.py
+│
+├── pages/                          # 页面对象层
+│   ├── base_page.py
+│   └── common/
+│       ├── list_page.py
+│       └── config_page.py
+│
+├── resources/                      # 数据驱动资源
+│   ├── pages/
+│   │   ├── routes.json
+│   │   └── mappings/
+│   │       ├── form_to_table.yaml
+│   │       └── unique_keys.yaml
+│   ├── cases/
+│   │   ├── query/
+│   │   ├── create/
+│   │   ├── update/
+│   │   ├── delete/
+│   │   ├── query_config/
+│   │   └── components/
+│   └── fixtures/
+│       ├── accounts.yaml
+│       └── seed_data.yaml
 │
 ├── reports/
 │   ├── html_reports/

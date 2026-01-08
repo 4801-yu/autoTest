@@ -1,0 +1,45 @@
+# utils/paths.py
+from __future__ import annotations
+
+from pathlib import Path
+
+# 项目根目录（以 config/ 的上一级为根）
+BASE_DIR = Path(__file__).resolve().parent.parent
+
+# 统一口径目录
+RESOURCES_DIR = BASE_DIR / "resources"
+OUTPUT_DIR = BASE_DIR / "output"
+
+# output 子目录
+LOGS_DIR = OUTPUT_DIR / "logs"
+SCREENSHOTS_DIR = OUTPUT_DIR / "screenshots"
+RESULTS_DIR = OUTPUT_DIR / "results"
+EXPORTS_DIR = OUTPUT_DIR / "exports"
+
+# resources 子目录
+CASES_DIR = RESOURCES_DIR / "cases"
+TREES_DIR = RESOURCES_DIR / "trees"
+PAGES_DIR = RESOURCES_DIR / "pages"
+FIXTURES_DIR = RESOURCES_DIR / "fixtures"
+STORAGE_DIR = RESOURCES_DIR / "storage"
+
+
+def ensure_dirs() -> None:
+    """
+    在运行期确保目录存在（避免 FileNotFoundError / 权限混乱）
+    """
+    dirs = [
+        RESOURCES_DIR,
+        OUTPUT_DIR,
+        LOGS_DIR,
+        SCREENSHOTS_DIR,
+        RESULTS_DIR,
+        EXPORTS_DIR,
+        CASES_DIR,
+        TREES_DIR,
+        PAGES_DIR,
+        FIXTURES_DIR,
+        STORAGE_DIR,
+    ]
+    for d in dirs:
+        d.mkdir(parents=True, exist_ok=True)

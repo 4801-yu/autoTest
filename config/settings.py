@@ -1,123 +1,117 @@
-# settings.py
+# config/settings.py
 """
-主配置文件 - 统一管理所有配置
+主配置文件 - 统一管理环境、URL、浏览器、路径（resources/output 口径）
 """
+from __future__ import annotations
+
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, Any
 
-# 项目根目录
-BASE_DIR = Path(__file__).parent.parent
+from utils.paths import (
+    BASE_DIR,
+    RESOURCES_DIR,
+    OUTPUT_DIR,
+    LOGS_DIR,
+    SCREENSHOTS_DIR,
+    RESULTS_DIR,
+    EXPORTS_DIR,
+    STORAGE_DIR,
+    ensure_dirs,
+)
+
+
+@dataclass(frozen=True)
+class EnvironmentURLs:
+    front_end_url: str
+    back_end_url: str
+    api_url: str
 
 
 class Settings:
-    """全局配置类"""
+    def __init__(self) -> None:
+        # 环境选择：dev / test / prod
+        self.ENV: str = "test"
 
-    def __init__(self):
-        # 环境配置
-        self.ENV = "test"  # 手动指定环境: dev / test / prod
+        # 统一路径口径：resources + output
+        self.BASE_DIR: Path = BASE_DIR
+        self.RESOURCES_DIR: Path = RESOURCES_DIR
+        self.OUTPUT_DIR: Path = OUTPUT_DIR
 
-        # 路径配置
-        self.DATA_DIR = BASE_DIR / "data"
-        self.REPORTS_DIR = BASE_DIR / "reports"
-        self.LOGS_DIR = BASE_DIR / "logs"
-        self.SCREENSHOTS_DIR = self.REPORTS_DIR / "screenshots"
+        # 资源与输出
+        self.LOGS_DIR: Path = LOGS_DIR
+        self.SCREENSHOTS_DIR: Path = SCREENSHOTS_DIR
+        self.RESULTS_DIR: Path = RESULTS_DIR
+        self.EXPORTS_DIR: Path = EXPORTS_DIR
+        self.STORAGE_DIR: Path = STORAGE_DIR
 
-        # 浏览器配置（手动设置，无需环境变量）
-        self.BROWSER_CONFIG = {
+        # 环境URL配置
+        self.ENVIRONMENTS: Dict[str, EnvironmentURLs] = {
+            "dev": EnvironmentURLs(
+                front_end_url="http://localhost:8080",
+                back_end_url="http://localhost:8000",
+                api_url="http://localhost:8000/api",
+            ),
+            "test": EnvironmentURLs(
+                front_end_url="http://192.168.3.201:5088",
+                back_end_url="http://192.168.3.201:8025",
+                api_url="http://test-api.example.com/api",
+            ),
+            "prod": EnvironmentURLs(
+                front_end_url="https://example.com",
+                back_end_url="https://api.example.com",
+                api_url="https://api.example.com/api",
+            ),
+        }
+        self.current_env: EnvironmentURLs = self.ENVIRONMENTS.get(self.ENV, self.ENVIRONMENTS["dev"])
+
+        # 浏览器配置
+        self.BROWSER_CONFIG: Dict[str, Any] = {
             "browser_type": "chromium",  # chromium / firefox / webkit
-            "headless": False,  # 是否无头模式
-            "slow_mo": 100,  # 操作延迟 ms
-            "timeout": 30000,  # 默认超时 ms
+            "headless": False,
+            "slow_mo": 100,
+            "timeout": 30000,
             "viewport": {"width": 1920, "height": 1080},
-            "no_viewport": True,  # True: 使用浏览器默认大小
+            "no_viewport": True,
             "scale_factor": 0.9,
             "devtools": False,
             "accept_downloads": True,
-            "downloads_path": str(BASE_DIR / "downloads"),
-            "browser_args": [
-                "--no-sandbox", "--disable-dev-shm-usage", '--start-maximized'
-            ],
+            "downloads_path": str(self.EXPORTS_DIR),  # 统一放 output/exports
+            "browser_args": ["--no-sandbox", "--disable-dev-shm-usage", "--start-maximized"],
             "locale": "zh-CN",
             "color_scheme": "light",
-            "storage_state_path": str(BASE_DIR / "resources" / "storage" / "admin.json"),
+            "storage_state_path": str(self.STORAGE_DIR / "admin.json"),
         }
 
-        # 测试配置
-        self.TEST_CONFIG = {
-            "timeout": 30000,
-            "retry_count": 2,
-            "wait_timeout": 5000,
-            "enable_screenshots": True,
-            "screenshot_on_failure": True,
-        }
-
-        # 登录配置
+        # 登录配置（如果后面要多账号，建议迁到 resources/fixtures）
         self.LOGIN_CONFIG = {
             "username": "admin",
             "password": "123456",
         }
 
-        # 环境URL配置
-        self.ENVIRONMENTS = {
-            "dev": {
-                "front_end_url": "http://localhost:8080",
-                "back_end_url": "http://localhost:8000",
-                "api_url": "http://localhost:8000/api",
-            },
-            "test": {
-                "front_end_url": "http://192.168.3.201:5088",
-                "back_end_url": "http://192.168.3.201:8025",
-                "api_url": "http://test-api.example.com/api",
-            },
-            "prod": {
-                "front_end_url": "https://example.com",
-                "back_end_url": "https://api.example.com",
-                "api_url": "https://api.example.com/api",
-            },
-        }
-
-        self.current_env = self.ENVIRONMENTS.get(self.ENV, self.ENVIRONMENTS["dev"])
-
-        # 日志配置
+        # 日志配置（日志落 output/logs）
         self.LOG_CONFIG = {
             "level": "INFO",
             "format": "%(asctime)s - %(name)s - %(levelname)s - %(message)s",
             "date_format": "%Y-%m-%d %H:%M:%S",
             "file_path": str(self.LOGS_DIR / "test.log"),
-            "max_size": 10 * 1024 * 1024,  # 10MB
+            "max_size": 10 * 1024 * 1024,
             "backup_count": 5,
         }
 
-        # 确保目录存在
-        self._ensure_directories()
-
-    def _ensure_directories(self):
-        directories = [
-            self.DATA_DIR,
-            self.REPORTS_DIR,
-            self.LOGS_DIR,
-            self.SCREENSHOTS_DIR,
-            self.DATA_DIR / "test_data",
-            self.DATA_DIR / "fixtures",
-            self.DATA_DIR / "schemas",
-            BASE_DIR / "downloads",
-            BASE_DIR / "storage",
-        ]
-        for directory in directories:
-            directory.mkdir(parents=True, exist_ok=True)
+        ensure_dirs()
 
     @property
-    def front_end_url(self):
-        return self.current_env["front_end_url"]
+    def front_end_url(self) -> str:
+        return self.current_env.front_end_url
 
     @property
-    def back_end_url(self):
-        return self.current_env["back_end_url"]
+    def back_end_url(self) -> str:
+        return self.current_env.back_end_url
 
     @property
-    def api_url(self):
-        return self.current_env["api_url"]
+    def api_url(self) -> str:
+        return self.current_env.api_url
 
 
-# 全局配置实例
 settings = Settings()

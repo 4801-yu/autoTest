@@ -1,16 +1,32 @@
-"""删除业务流程骨架。"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Optional
+from playwright.sync_api import Page
+
+from utils.ui.table import TableView
+from utils.ui.message_box import MessageBox
+
+
+@dataclass
+class DeleteCase:
+    row_action_data_test: str  # 如 "/quality/recheck/fnOrderData/delete"
+    confirm: bool = False
 
 
 class DeleteFlow:
-    """删除业务流程。"""
-
-    def __init__(self, page, finder, actions, base_test):
+    def __init__(self, page: Page):
         self.page = page
-        self.finder = finder
-        self.actions = actions
-        self.base_test = base_test
+        self.table = TableView(page)
+        self.mbox = MessageBox(page)
 
-    def run(self, case_data):
-        """执行删除流程。"""
-        # TODO: 等待 DOM 接入，将调用 TableView、DialogView、NotificationAsserts 等组件
-        return {}
+    def run(self, case: DeleteCase) -> None:
+        row = self.table.first_row()
+        self.table.click_row_action_by_data_test(row, case.row_action_data_test)
+
+        # 删除确认框
+        self.mbox.wait_visible(timeout=8000)
+        if case.confirm:
+            self.mbox.click_confirm()
+        else:
+            self.mbox.click_cancel()
