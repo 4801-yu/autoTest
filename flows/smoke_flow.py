@@ -9,6 +9,7 @@ from playwright.sync_api import Locator
 from utils.data.permission_loader import PageSpec
 from utils.logger import get_logger
 from utils.ui.capability_probe import CapabilityProbe
+from utils.ui.message_box import MessageBox
 
 logger = get_logger("SmokeFlow")
 
@@ -115,6 +116,7 @@ class SmokeFlow:
 
         page_name = " > ".join(spec.menu_path)
         probe = CapabilityProbe(self.t.page)
+        mbox = MessageBox(self.t.page)
 
         # 1) 导航
         ok = self.t.navigate_to(spec.menu_path, query_path=spec.query_path)
@@ -139,7 +141,9 @@ class SmokeFlow:
             "reset": bool(caps.reset),
             "create": bool(caps.create),
             "update": bool(caps.has_update),
-            "delete": bool(caps.has_delete),
+            "delete_row": bool(caps.delete_row),
+            "delete_batch": bool(caps.delete_batch),
+            "delete": bool(caps.delete_batch),
         }
 
         # 3) 查询 + 重置（如果声明有“查询”动作）
@@ -221,25 +225,34 @@ class SmokeFlow:
 
         # 6) 删除（如果声明有删除/批量删除）
         if (spec.has_action("删除", "批量删除") and created_row_index is not None):
-            if not caps.has_delete:
-                msg = "声明有删除权限，但UI未探测到行内删除入口"
+            if not caps.delete_batch:
+                msg = "声明有删除权限，但UI未探测到批量删除入口"
                 (soft_fails if soft_fail else errors).append(msg)
             else:
                 try:
-                    self._click_row_action(created_row_index, "删除")
+                    assert created_criteria is not None
+                    row_index = self.t._table_utils().find_row_by_data(created_criteria)
+                    assert row_index is not None, "删除前未找到行"
+                    ok = self.t._table_utils().select_row(row_index)
+                    assert ok, "勾选删除行失败"
 
-                    # 确认框（ElementPlus messagebox）
-                    confirm = self.t.page.locator(
-                        "xpath=//div[contains(@class,'el-message-box') and .//button]//button[.//span[normalize-space()='确定'] or normalize-space()='确定']"
-                    ).first
-                    if confirm.count() > 0 and confirm.is_visible():
-                        confirm.click()
+                    delete_btn = self.t._find_button(["批量删除", "删除选中", "Delete Selected", "Batch Delete"])
+                    assert delete_btn is not None, "未找到批量删除按钮"
+                    delete_btn.click()
+
+                    try:
+                        mbox.wait_visible(timeout=8000)
+                        mbox.click_confirm()
+                    except Exception:
+                        confirm = self.t.page.locator(
+                            "xpath=//div[contains(@class,'el-message-box') and .//button]//button[.//span[normalize-space()='确定'] or normalize-space()='确定']"
+                        ).first
+                        if confirm.count() > 0 and confirm.is_visible():
+                            confirm.click()
 
                     self.t.wait_for_loading(timeout=12000)
                     self.t._table_utils().wait_for_table_load(timeout=12000)
 
-                    # 断言：行不存在
-                    assert created_criteria is not None
                     idx2 = self.t._table_utils().find_row_by_data(created_criteria)
                     assert idx2 is None, f"删除后仍能找到行: {created_criteria}"
 

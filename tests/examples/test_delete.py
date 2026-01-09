@@ -20,20 +20,20 @@ class TestDelete(BaseTest):
         if need_confirm is None:
             need_confirm = test_config.CRUD_TEST.get("delete_confirm", True)
 
-        rows = self._get_table_rows()
+        rows = self.page.locator("tbody tr").all()
         if not rows:
             return self._crud_result("delete", "skip", "表格中没有数据", {})
 
         if row_index >= len(rows):
             return self._crud_result("delete", "skip", f"行索引超出范围: {row_index}", {})
 
-        row = rows[row_index]
-        delete_btn = self._find_row_action_button(row, ["删除", "Delete", "移除"])
-        if not delete_btn:
-            delete_btn = self._find_button(["删除", "批量删除", "删除选中", "Delete Selected", "Batch Delete"])
+        ok = self._table_utils().select_row(row_index)
+        if not ok:
+            return self._crud_result("delete", "skip", "勾选删除行失败", {})
 
+        delete_btn = self._find_button(["批量删除", "删除选中", "Delete Selected", "Batch Delete"])
         if not delete_btn:
-            return self._crud_result("delete", "skip", "未找到删除按钮", {})
+            return self._crud_result("delete", "skip", "未找到批量删除按钮", {})
 
         delete_btn.click()
         self.page.wait_for_timeout(300)

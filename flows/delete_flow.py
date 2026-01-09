@@ -49,6 +49,27 @@ class DeleteFlow:
         assert self.base_test._table_utils().find_row_by_data(criteria) is not None, f"新增后未找到行: {criteria}"
         return criteria
 
+    def _batch_delete_by_criteria(self, criteria: Dict[str, str]) -> None:
+        row_index = self.base_test._table_utils().find_row_by_data(criteria)
+        assert row_index is not None, f"删除前未找到行: {criteria}"
+        ok = self.base_test._table_utils().select_row(row_index)
+        assert ok, "勾选删除行失败"
+
+        delete_btn = self.base_test._find_button(["批量删除", "删除选中", "Delete Selected", "Batch Delete"])
+        assert delete_btn is not None, "未找到批量删除按钮"
+        delete_btn.click()
+
+        try:
+            self.mbox.wait_visible(timeout=8000)
+            self.mbox.click_confirm()
+        except Exception:
+            pass
+
+        self.base_test.wait_for_loading(timeout=12000)
+        self.base_test._table_utils().wait_for_table_load(timeout=12000)
+        assert self.base_test._table_utils().find_row_by_data(criteria) is None, \
+            f"删除后仍存在行: {criteria}"
+
     def run(self, case_data: Dict[str, Any]) -> Dict[str, Any]:
         result = self.base_test._crud_result("delete", "fail", "init", {"case": case_data})
         created_criteria: Optional[Dict[str, str]] = None
@@ -56,23 +77,7 @@ class DeleteFlow:
 
         try:
             created_criteria = self._create_row(case_data)
-            row_index = self.base_test._table_utils().find_row_by_data(created_criteria)
-            assert row_index is not None, "删除前未找到行"
-
-            ok = self.base_test._table_utils().click_row_action(row_index, "删除")
-            assert ok, "点击删除按钮失败"
-
-            try:
-                self.mbox.wait_visible(timeout=8000)
-                self.mbox.click_confirm()
-            except Exception:
-                pass
-
-            self.base_test.wait_for_loading(timeout=12000)
-            self.base_test._table_utils().wait_for_table_load(timeout=12000)
-
-            assert self.base_test._table_utils().find_row_by_data(created_criteria) is None, \
-                f"删除后仍存在行: {created_criteria}"
+            self._batch_delete_by_criteria(created_criteria)
 
             result = self.base_test._crud_result("delete", "success", "删除成功", {"criteria": created_criteria})
             return result
@@ -86,16 +91,7 @@ class DeleteFlow:
             if created_criteria:
                 try:
                     if self.base_test._table_utils().find_row_by_data(created_criteria) is not None:
-                        self.base_test._table_utils().click_row_action(
-                            self.base_test._table_utils().find_row_by_data(created_criteria), "删除"
-                        )
-                        try:
-                            self.mbox.wait_visible(timeout=8000)
-                            self.mbox.click_confirm()
-                        except Exception:
-                            pass
-                        self.base_test.wait_for_loading(timeout=12000)
-                        self.base_test._table_utils().wait_for_table_load(timeout=12000)
+                        self._batch_delete_by_criteria(created_criteria)
                 except Exception as cleanup_exc:
                     logger.error(f"删除用例清理失败: {cleanup_exc}")
                     if error is None:

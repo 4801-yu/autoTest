@@ -6,6 +6,7 @@ from config.settings import settings
 
 
 class TestConfig:
+    ENABLE_ROW_DELETE = False
     # 兼容 BaseTest.wait_for_loading 读取
     TEST_CONFIG = {
         "wait_timeout": 5000,

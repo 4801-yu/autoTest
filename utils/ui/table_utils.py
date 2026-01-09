@@ -10,6 +10,7 @@ from utils.element.element_finder import ElementFinder
 from utils.logger import get_logger
 from config.element_config import element_config
 from utils.ui.waiter import Waiter
+from config.test_config import test_config
 
 logger = get_logger("TableUtils")
 
@@ -342,6 +343,9 @@ class TableUtils:
             是否点击成功
         """
         try:
+            if action_text in ["删除", "Delete"] and not test_config.ENABLE_ROW_DELETE:
+                logger.info("行内删除入口已禁用，跳过行内删除按钮点击")
+                return False
             rows = self._get_table_rows(self._find_table(table_selector))
 
             if row_index < 0 or row_index >= len(rows):

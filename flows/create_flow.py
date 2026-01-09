@@ -43,8 +43,11 @@ class CreateFlow:
     def _delete_row_by_criteria(self, criteria: Dict[str, str]) -> None:
         row_index = self.base_test._table_utils().find_row_by_data(criteria)
         assert row_index is not None, f"清理失败：未找到行 {criteria}"
-        ok = self.base_test._table_utils().click_row_action(row_index, "删除")
-        assert ok, "清理失败：点击删除按钮失败"
+        ok = self.base_test._table_utils().select_row(row_index)
+        assert ok, "清理失败：勾选删除行失败"
+        delete_btn = self.base_test._find_button(["批量删除", "删除选中", "Delete Selected", "Batch Delete"])
+        assert delete_btn is not None, "清理失败：未找到批量删除按钮"
+        delete_btn.click()
         try:
             self.mbox.wait_visible(timeout=8000)
             self.mbox.click_confirm()

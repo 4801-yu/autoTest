@@ -89,7 +89,11 @@ class QueryFlow:
                 try:
                     row_index = self.base_test._table_utils().find_row_by_data(created_criteria)
                     if row_index is not None:
-                        self.base_test._table_utils().click_row_action(row_index, "删除")
+                        ok = self.base_test._table_utils().select_row(row_index)
+                        assert ok, "清理失败：勾选删除行失败"
+                        delete_btn = self.base_test._find_button(["批量删除", "删除选中", "Delete Selected", "Batch Delete"])
+                        assert delete_btn is not None, "清理失败：未找到批量删除按钮"
+                        delete_btn.click()
                         try:
                             self.mbox.wait_visible(timeout=8000)
                             self.mbox.click_confirm()

@@ -6,6 +6,7 @@ from typing import List, Optional, Dict
 from playwright.sync_api import Page, Locator
 
 from utils.logger import get_logger
+from config.test_config import test_config
 
 logger = get_logger("CapabilityProbe")
 
@@ -18,6 +19,8 @@ class ProbeResult:
     # 行内按钮一般不做全局 locator，这里只标记“页面是否可见/可点”
     has_update: bool = False
     has_delete: bool = False
+    delete_row: bool = False
+    delete_batch: Optional[Locator] = None
     soft_fails: List[str] = field(default_factory=list)
 
 
@@ -75,11 +78,21 @@ class CapabilityProbe:
         ).count() > 0
 
     def has_row_delete(self) -> bool:
+        if not test_config.ENABLE_ROW_DELETE:
+            return False
         if self.page.locator("[data-test='delete']").count() > 0:
             return True
         return self.page.locator(
             "xpath=//button[.//span[normalize-space()='删除'] or normalize-space()='删除']"
         ).count() > 0
+
+    def find_batch_delete(self) -> Optional[Locator]:
+        return (
+            self._by_data_test("delete-batch")
+            or self._by_button_text("批量删除")
+            or self._by_button_text("删除选中")
+            or self._by_button_text("Delete Selected")
+        )
 
     def probe(self) -> ProbeResult:
         res = ProbeResult()
@@ -87,5 +100,7 @@ class CapabilityProbe:
         res.reset = self.find_reset()
         res.create = self.find_create()
         res.has_update = self.has_row_update()
-        res.has_delete = self.has_row_delete()
+        res.delete_row = self.has_row_delete()
+        res.delete_batch = self.find_batch_delete()
+        res.has_delete = bool(res.delete_batch) or res.delete_row
         return res
