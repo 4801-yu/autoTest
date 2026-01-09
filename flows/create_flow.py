@@ -83,6 +83,7 @@ class CreateFlow:
             result = self.base_test._crud_result("create", "success", "创建成功", {
                 "criteria": created_criteria,
                 "filled": filled,
+                "generated_data": filled,
             })
             return result
 

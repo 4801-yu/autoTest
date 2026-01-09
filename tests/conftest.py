@@ -11,9 +11,24 @@ from utils.element.element_finder import create_element_finder, ElementFinder
 from utils.element.element_actions import ElementActions
 from tests.pages.login_page import LoginPage
 from utils.logger import get_logger
+from utils.paths import sanitize_filename
+from utils.reports.html_reporter import (
+    get_test_context,
+    write_json_artifact,
+    write_html_snapshot,
+    build_summary_html,
+    build_table_html,
+    build_fields_html,
+    build_artifacts_html,
+)
 
 import json
 import time
+
+try:
+    from py.xml import html
+except Exception:  # pragma: no cover
+    html = None
 
 logger = get_logger("conftest")
 
@@ -149,6 +164,75 @@ def pytest_runtest_makereport(item, call):
     # 将报告对象附加到测试节点
     setattr(item, f"rep_{rep.when}", rep)
 
+    if rep.when == "call":
+        context = get_test_context(item)
+        work_id = context.get("work_id") or "unknown"
+        payload = context.get("payload") or {}
+        summary = payload.get("summary") or {}
+        generated_data = payload.get("generated_data") or {}
+        page_fields = payload.get("page_fields") or {}
+
+        artifacts: Dict[str, Any] = payload.get("artifacts") or {}
+        json_path = write_json_artifact(settings.RESULTS_DIR, work_id, item.nodeid, payload)
+        if json_path:
+            artifacts["json"] = str(json_path)
+
+        page = item.funcargs.get("page")
+        if page is not None and rep.failed:
+            try:
+                safe_work = sanitize_filename(work_id)
+                safe_node = sanitize_filename(item.nodeid)
+                screenshot_dir = settings.SCREENSHOTS_DIR / safe_work
+                screenshot_dir.mkdir(parents=True, exist_ok=True)
+                screenshot_path = screenshot_dir / f"{safe_node}.png"
+                page.screenshot(path=str(screenshot_path), full_page=True)
+                artifacts["screenshot"] = str(screenshot_path)
+            except Exception as e:
+                logger.warning(f"失败截图捕获异常: {e}")
+
+            try:
+                html_snapshot = write_html_snapshot(settings.RESULTS_DIR, work_id, item.nodeid, page.content())
+                if html_snapshot:
+                    artifacts["html"] = str(html_snapshot)
+            except Exception as e:
+                logger.warning(f"HTML snapshot 捕获异常: {e}")
+
+        payload["work_id"] = work_id
+        payload["summary"] = summary
+        payload["generated_data"] = generated_data
+        payload["page_fields"] = page_fields
+        payload["artifacts"] = artifacts
+
+        rep.work_id = work_id
+        try:
+            rep.user_properties.append(("work_id", work_id))
+        except Exception:
+            pass
+
+        try:
+            if hasattr(rep, "extra"):
+                extras = list(rep.extra)
+            else:
+                extras = []
+
+            summary_html = build_summary_html(summary)
+            gen_html = build_table_html("Generated Data", generated_data)
+            fields_html = build_fields_html(page_fields)
+            artifacts_html = build_artifacts_html(artifacts)
+            details_html = summary_html + gen_html + fields_html + artifacts_html
+
+            try:
+                from pytest_html import extras as html_extras
+                extras.append(html_extras.html(details_html))
+                if artifacts.get("screenshot"):
+                    extras.append(html_extras.image(artifacts["screenshot"]))
+            except Exception:
+                pass
+
+            rep.extra = extras
+        except Exception as e:
+            logger.warning(f"附加 HTML 内容失败: {e}")
+
     if rep.when == "call" and rep.failed:
         try:
             results_dir = settings.RESULTS_DIR / "failures"
@@ -177,3 +261,22 @@ def pytest_runtest_makereport(item, call):
             logger.info(f"失败信息已保存: {out_file}")
         except Exception as e:
             logger.error(f"保存失败信息异常: {e}")
+
+
+def pytest_html_results_table_header(cells):
+    if html is None:
+        return
+    cells.insert(1, html.th("Work ID"))
+
+
+def pytest_html_results_table_row(report, cells):
+    if html is None:
+        return
+    item = getattr(report, "nodeid", "")
+    work_id = getattr(report, "work_id", "") if hasattr(report, "work_id") else ""
+    if not work_id and hasattr(report, "user_properties"):
+        for k, v in report.user_properties:
+            if k == "work_id":
+                work_id = v
+                break
+    cells.insert(1, html.td(work_id or "-"))

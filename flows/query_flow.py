@@ -76,7 +76,12 @@ class QueryFlow:
             assert self.base_test._table_utils().find_row_by_data(created_criteria) is not None, \
                 f"查询后未找到行: {created_criteria}"
 
-            result = self.base_test._crud_result("query", "success", "查询成功", {"criteria": created_criteria})
+            result = self.base_test._crud_result("query", "success", "查询成功", {
+                "criteria": created_criteria,
+                "generated_data": {
+                    "created": created_criteria,
+                },
+            })
             return result
 
         except Exception as exc:

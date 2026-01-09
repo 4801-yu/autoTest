@@ -74,7 +74,12 @@ class DeleteFlow:
             assert self.base_test._table_utils().find_row_by_data(created_criteria) is None, \
                 f"删除后仍存在行: {created_criteria}"
 
-            result = self.base_test._crud_result("delete", "success", "删除成功", {"criteria": created_criteria})
+            result = self.base_test._crud_result("delete", "success", "删除成功", {
+                "criteria": created_criteria,
+                "generated_data": {
+                    "created": created_criteria,
+                },
+            })
             return result
 
         except Exception as exc:

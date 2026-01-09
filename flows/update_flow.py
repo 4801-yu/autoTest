@@ -100,6 +100,10 @@ class UpdateFlow:
             result = self.base_test._crud_result("update", "success", "更新成功", {
                 "created": created_criteria,
                 "updated": updated_criteria,
+                "generated_data": {
+                    "created": filled,
+                    "updated": updated,
+                },
             })
             return result
 

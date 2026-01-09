@@ -11,6 +11,7 @@ from flows.smoke_flow import SmokeFlow, SmokePageResult
 from utils.data.permission_loader import PageSpec, PermissionLoader
 from utils.paths import sanitize_filename
 from utils.logger import get_logger
+from utils.reports.html_reporter import set_test_context
 
 logger = get_logger("SmokeMainPaths")
 
@@ -32,7 +33,7 @@ class TestSmokeMainPaths(BaseTest):
     LOGIN_REQUIRED = False
 
     @pytest.mark.parametrize("spec", _load_specs(), ids=_ids)
-    def test_smoke_page(self, spec: PageSpec):
+    def test_smoke_page(self, spec: PageSpec, request):
         flow = SmokeFlow(self)
         result: SmokePageResult = flow.run_page(spec, soft_fail=True)
 
@@ -44,6 +45,24 @@ class TestSmokeMainPaths(BaseTest):
         file.write_text(json.dumps(result.__dict__, ensure_ascii=False, indent=2), encoding="utf-8")
 
         # 规则：硬错误直接 fail；soft-fail 只记录不 fail
+        work_id = spec.query_path or spec.full_menu
+        payload = {
+            "work_id": work_id,
+            "summary": {
+                "executed": result.executed,
+                "assertions": ["smoke flow completed"],
+                "soft_fails": result.soft_fails,
+                "errors": result.errors,
+            },
+            "generated_data": {},
+            "page_fields": {
+                "form_fields": [],
+                "query_fields": [],
+                "table_columns": [],
+            },
+        }
+        set_test_context(request.node, work_id, payload)
+
         if result.errors:
             pytest.fail(f"{result.page} 执行失败: {result.errors} | soft={result.soft_fails}")
 
