@@ -8,6 +8,7 @@ from playwright.sync_api import Page, Locator, Mouse
 from config.settings import settings
 from utils.element.element_finder import ElementFinder
 from utils.ui.form_utils import FormUtils
+from utils.ui.table_utils import create_table_utils
 from utils.logger import get_logger
 
 logger = get_logger("ElementActions")
@@ -409,7 +410,7 @@ class ElementActions:
 
     # ================= 表格操作 =================
 
-    def get_table_data(self, table_selector: str = "table", by: str = "css") -> List[Dict[str, str]]:
+    def get_table_data(self, table_selector: Union[str, Locator] = "table", by: str = "css") -> List[Dict[str, str]]:
         """
         获取表格数据
 
@@ -420,40 +421,17 @@ class ElementActions:
         Returns:
             表格数据列表
         """
-        table = self.finder.find_one(table_selector, by)
-        data = []
+        table_utils = create_table_utils(self.page, self.finder)
 
         try:
-            # 获取表头
-            headers = []
-            header_cells = table.locator("thead th, thead td").all()
-            for cell in header_cells:
-                if cell.is_visible():
-                    header_text = cell.inner_text().strip()
-                    if header_text:
-                        headers.append(header_text)
-
-            # 获取数据行
-            rows = table.locator("tbody tr").all()
-            for row in rows:
-                if not row.is_visible():
-                    continue
-
-                row_data = {}
-                cells = row.locator("td").all()
-
-                for i, cell in enumerate(cells):
-                    if cell.is_visible() and i < len(headers):
-                        cell_text = cell.inner_text().strip()
-                        row_data[headers[i]] = cell_text
-
-                if row_data:
-                    data.append(row_data)
-
+            if isinstance(table_selector, Locator):
+                table_ref = table_selector
+            else:
+                table_ref = table_selector if by == "css" else self.finder.find_one(table_selector, by)
+            return table_utils.get_table_data(table_ref)
         except Exception as e:
             logger.error(f"获取表格数据失败: {e}")
-
-        return data
+            return []
 
     def click_table_row(self, table_selector: str, row_index: int = 0, by: str = "css"):
         """

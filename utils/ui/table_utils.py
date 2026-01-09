@@ -2,7 +2,8 @@
 表格工具 - 专门处理表格相关操作
 """
 import time
-from typing import Dict, List, Optional, Tuple, Any, Union
+from dataclasses import dataclass
+from typing import Dict, List, Optional, Any, Union
 from playwright.sync_api import Page, Locator
 
 from utils.element.element_finder import ElementFinder
@@ -11,6 +12,21 @@ from config.element_config import element_config
 from utils.ui.waiter import Waiter
 
 logger = get_logger("TableUtils")
+
+
+@dataclass(frozen=True)
+class ColumnMeta:
+    headers: List[str]
+    name_to_key: Dict[str, str]
+    key_to_index: Dict[str, int]
+    key_to_name: Dict[str, str]
+
+    def key_of(self, col_name: str) -> Optional[str]:
+        return self.name_to_key.get(col_name)
+
+    def index_of(self, col_name: str) -> Optional[int]:
+        key = self.key_of(col_name)
+        return None if key is None else self.key_to_index.get(key)
 
 
 class TableUtils:
@@ -27,7 +43,7 @@ class TableUtils:
         self.page = page
         self.finder = finder
 
-    def get_table_data(self, table_selector: str = None) -> List[Dict[str, str]]:
+    def get_table_data(self, table_selector: Union[str, Locator, None] = None) -> List[Dict[str, str]]:
         """
         获取表格数据
 
@@ -42,30 +58,17 @@ class TableUtils:
             return []
 
         try:
-            # 获取表头
-            headers = self._get_table_headers(table)
-            if not headers:
-                return []
-
-            # 获取数据行
+            meta = self.get_column_meta(table)
             rows = self._get_table_rows(table)
-
-            # 提取数据
             table_data = []
+
             for row in rows:
                 if not row.is_visible():
                     continue
 
-                row_data = {}
-                cells = self._get_row_cells(row)
+                row_data = {h: self.get_cell_text_by_colname(row, meta, h) for h in meta.headers}
 
-                for i, cell in enumerate(cells):
-                    if i < len(headers):
-                        if cell.is_visible():
-                            cell_text = cell.inner_text().strip()
-                            row_data[headers[i]] = cell_text
-
-                if row_data:
+                if any(value for value in row_data.values()):
                     table_data.append(row_data)
 
             logger.info(f"获取到 {len(table_data)} 行表格数据")
@@ -74,6 +77,101 @@ class TableUtils:
         except Exception as e:
             logger.error(f"获取表格数据异常: {e}")
             return []
+
+    def get_column_meta(self, table: Locator) -> ColumnMeta:
+        """
+        统一产出 ColumnMeta：
+        - vxe：key=th[colid]
+        - 非 vxe：key=idx_{i}
+        """
+        headers: List[str] = []
+        name_to_key: Dict[str, str] = {}
+        key_to_index: Dict[str, int] = {}
+        key_to_name: Dict[str, str] = {}
+
+        header_cells = self._get_header_cells(table)
+
+        for idx, header in enumerate(header_cells):
+            if not header.is_visible():
+                continue
+
+            text = (header.inner_text() or "").strip()
+            if not text:
+                text = f"__col_{idx}__"
+
+            if text in {"操作", "选择", "Action", "Selection"}:
+                pass
+
+            colid = (header.get_attribute("colid") or "").strip()
+            key = colid if colid else f"idx_{idx}"
+
+            headers.append(text)
+            name_to_key[text] = key
+            key_to_index[key] = idx
+            key_to_name[key] = text
+
+        return ColumnMeta(
+            headers=headers,
+            name_to_key=name_to_key,
+            key_to_index=key_to_index,
+            key_to_name=key_to_name,
+        )
+
+    def _get_header_cells(self, table: Locator) -> List[Locator]:
+        """
+        尝试返回 header cell 列表（按可视列顺序）。
+        vxe: th[colid] 常见；也可能是 th 不带 colid（少见）
+        非vxe: th
+        """
+        vxe_th = table.locator(".vxe-table--header th").all()
+        if vxe_th:
+            return vxe_th
+
+        normal_th = table.locator("thead th").all()
+        if normal_th:
+            return normal_th
+
+        return table.locator("th").all()
+
+    def _get_row_cells_unified(self, row: Locator) -> List[Locator]:
+        """
+        统一行 cell 抽取：优先 td，否则退回 .cell 类结构
+        """
+        tds = row.locator("td").all()
+        if tds:
+            return tds
+        return row.locator(".el-table__cell, .vxe-body--column").all()
+
+    def get_cell_text_by_colname(
+        self,
+        row: Locator,
+        meta: ColumnMeta,
+        col_name: str,
+    ) -> str:
+        key = meta.key_of(col_name)
+        if not key:
+            return ""
+
+        cell_by_colid = row.locator(f"td[colid='{key}']")
+        if cell_by_colid.count() > 0:
+            return (cell_by_colid.first.inner_text() or "").strip()
+
+        idx = meta.key_to_index.get(key)
+        if idx is None:
+            return ""
+
+        cells = self._get_row_cells_unified(row)
+        if idx >= len(cells):
+            return ""
+        return (cells[idx].inner_text() or "").strip()
+
+    def get_row_values_by_colnames(
+        self,
+        row: Locator,
+        meta: ColumnMeta,
+        col_names: List[str],
+    ) -> Dict[str, str]:
+        return {col: self.get_cell_text_by_colname(row, meta, col) for col in col_names}
 
     def get_table_data_with_pagination(self, table_selector: str = None,
                                        max_pages: int = 10) -> List[Dict[str, str]]:
@@ -587,8 +685,10 @@ class TableUtils:
             logger.error(f"导出表格异常: {e}")
             return False
 
-    def _find_table(self, selector: str = None) -> Optional[Locator]:
+    def _find_table(self, selector: Union[str, Locator, None] = None) -> Optional[Locator]:
         """查找表格"""
+        if isinstance(selector, Locator):
+            return selector
         if selector:
             table = self.page.locator(selector).first
             if table.count() > 0:
