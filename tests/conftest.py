@@ -13,9 +13,15 @@ from tests.pages.login_page import LoginPage
 from utils.logger import get_logger
 
 import json
+import re
 import time
 
 logger = get_logger("conftest")
+
+
+def _sanitize_filename(name: str) -> str:
+    """生成安全的文件名，兼容 Windows 路径规则。"""
+    return re.sub(r'[<>:"/\\\\|?*\\[\\]]', "_", name)
 
 
 @pytest.fixture(scope="session")
@@ -108,7 +114,7 @@ def test_data() -> Dict[str, Any]:
 def setup_test(request, page):
     """测试设置（自动使用）"""
     # 记录测试开始
-    test_name = request.node.name
+    test_name = _sanitize_filename(request.node.name)
     logger.info(f"开始测试: {test_name}")
 
     # 导航到首页
@@ -154,7 +160,7 @@ def pytest_runtest_makereport(item, call):
             results_dir = settings.RESULTS_DIR / "failures"
             results_dir.mkdir(parents=True, exist_ok=True)
             timestamp = time.strftime("%Y%m%d_%H%M%S")
-            safe_name = item.nodeid.replace("/", "_").replace("::", "__")
+            safe_name = _sanitize_filename(item.nodeid.replace("/", "_").replace("::", "__"))
             data = {
                 "nodeid": item.nodeid,
                 "when": rep.when,
