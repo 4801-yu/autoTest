@@ -3,7 +3,7 @@ pytest 配置文件 - 定义夹具和钩子
 """
 import html as html_lib
 import pytest
-from typing import Generator, Dict, Any, List
+from typing import Generator, Dict, Any, List, Tuple
 from playwright.sync_api import Page, BrowserContext, Error as PlaywrightError
 from config.settings import settings
 from config.test_config import test_config
@@ -155,7 +155,7 @@ def pytest_html_report_title(report):
     report.title = test_config.REPORT.get("report_title", "自动化测试报告")
 
 
-def _user_properties_to_dict(user_properties: List[tuple[str, str]]) -> Dict[str, str]:
+def _user_properties_to_dict(user_properties: List[Tuple[str, str]]) -> Dict[str, str]:
     return {key: value for key, value in user_properties}
 
 
