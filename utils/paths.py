@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import re
 
 # 项目根目录（以 config/ 的上一级为根）
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -43,3 +44,14 @@ def ensure_dirs() -> None:
     ]
     for d in dirs:
         d.mkdir(parents=True, exist_ok=True)
+
+
+def sanitize_filename(name: str, replacement: str = "_") -> str:
+    """
+    清理文件名，兼容 Windows 非法字符。
+    """
+    if not name:
+        return "unnamed"
+    safe = re.sub(r'[<>:"/\\\\|?*]+', replacement, name)
+    safe = safe.strip().strip(".")
+    return safe or "unnamed"

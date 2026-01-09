@@ -12,6 +12,9 @@ from utils.element.element_actions import ElementActions
 from tests.pages.login_page import LoginPage
 from utils.logger import get_logger
 
+import json
+import time
+
 logger = get_logger("conftest")
 
 
@@ -121,9 +124,6 @@ def setup_test(request, page):
     # 截图（如果测试失败）
     if request.node.rep_call.failed and test_config.SCREENSHOT.get("on_failure", True):
         try:
-            import time
-            from pathlib import Path
-
             screenshot_dir = settings.SCREENSHOTS_DIR
             screenshot_dir.mkdir(parents=True, exist_ok=True)
 
@@ -148,3 +148,32 @@ def pytest_runtest_makereport(item, call):
 
     # 将报告对象附加到测试节点
     setattr(item, f"rep_{rep.when}", rep)
+
+    if rep.when == "call" and rep.failed:
+        try:
+            results_dir = settings.RESULTS_DIR / "failures"
+            results_dir.mkdir(parents=True, exist_ok=True)
+            timestamp = time.strftime("%Y%m%d_%H%M%S")
+            safe_name = item.nodeid.replace("/", "_").replace("::", "__")
+            data = {
+                "nodeid": item.nodeid,
+                "when": rep.when,
+                "outcome": rep.outcome,
+                "longrepr": str(rep.longrepr),
+                "timestamp": timestamp,
+            }
+
+            page = item.funcargs.get("page")
+            screenshot_path = None
+            if page is not None and test_config.SCREENSHOT.get("on_failure", True):
+                screenshot_dir = settings.SCREENSHOTS_DIR
+                screenshot_dir.mkdir(parents=True, exist_ok=True)
+                screenshot_path = screenshot_dir / f"{safe_name}_{timestamp}.png"
+                page.screenshot(path=str(screenshot_path), full_page=True)
+                data["screenshot"] = str(screenshot_path)
+
+            out_file = results_dir / f"{safe_name}_{timestamp}.json"
+            out_file.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+            logger.info(f"失败信息已保存: {out_file}")
+        except Exception as e:
+            logger.error(f"保存失败信息异常: {e}")

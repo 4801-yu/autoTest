@@ -1,0 +1,10 @@
+cases:
+  - id: update_material_basic
+    name: 物料列表-编辑-最小回归
+    menu_path: ["基础数据", "基础资料", "物料列表", "物料列表"]
+    query_path: "/basic-data/basic-data/material-list"
+    unique_fields: ["物料编码", "物料名称"]
+    update_fields: ["物料名称", "备注"]
+    form:
+      备注: "自动化更新"
+    min_fill: 2

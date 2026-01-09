@@ -1,7 +1,8 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, asdict
+from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
+from datetime import datetime
 
 from playwright.sync_api import Locator
 
@@ -49,16 +50,31 @@ class SmokeFlow:
         return crit
 
     def _open_dialog_and_fill(self) -> Dict[str, Any]:
-        d = self.t._dialog_utils().get_current_dialog()
+        dialog_utils = self.t._dialog_utils()
+        d = dialog_utils.get_current_dialog()
         if d is None:
-            # 等待任意 dialog 出现
-            self.t.page.wait_for_selector(".el-dialog:visible, .el-drawer:visible", timeout=15000)
-            d = self.t._dialog_utils().get_current_dialog()
+            dialog_utils.wait_for_dialog(timeout=15000)
+            d = dialog_utils.get_current_dialog()
+        if d is None:
+            raise AssertionError("未找到弹窗容器")
         # 智能填充（用例内自造数据）
         filled = self.t._form_handler().fill_form_smart(container=d)
         if not filled:
             # 兜底：至少不要空表单提交
             raise AssertionError("智能填充结果为空（无法生成表单数据）")
+        return filled
+
+    def _ensure_edit_change(self, dialog: Locator, filled: Dict[str, Any]) -> Dict[str, Any]:
+        if not filled:
+            return filled
+        for label, value in filled.items():
+            if isinstance(value, str) and value:
+                suffix = datetime.now().strftime("%H%M%S")
+                new_value = f"{value}_{suffix}"
+                updated = self.t._form_handler().fill_form({label: new_value}, container=dialog)
+                if updated:
+                    filled[label] = new_value
+                break
         return filled
 
     def _assert_row_exists(self, criteria: Dict[str, str]) -> int:
@@ -150,6 +166,7 @@ class SmokeFlow:
 
                     # 等待刷新
                     self.t.wait_for_loading(timeout=12000)
+                    self.t._table_utils().wait_for_table_load(timeout=12000)
 
                     criteria = self._pick_row_criteria(filled)
                     created_row_index = self._assert_row_exists(criteria)
@@ -168,9 +185,13 @@ class SmokeFlow:
                 try:
                     self._click_row_action(created_row_index, "编辑")
                     filled2 = self._open_dialog_and_fill()
+                    dialog = self.t._dialog_utils().get_current_dialog()
+                    if dialog:
+                        filled2 = self._ensure_edit_change(dialog, filled2)
                     ok3, msg3 = self.t._submit_dialog()
                     assert ok3, msg3
                     self.t.wait_for_loading(timeout=12000)
+                    self.t._table_utils().wait_for_table_load(timeout=12000)
 
                     # 强断言：仍能定位到该行（至少不丢失）
                     assert created_criteria is not None
@@ -197,6 +218,7 @@ class SmokeFlow:
                         confirm.click()
 
                     self.t.wait_for_loading(timeout=12000)
+                    self.t._table_utils().wait_for_table_load(timeout=12000)
 
                     # 断言：行不存在
                     assert created_criteria is not None
@@ -216,4 +238,3 @@ class SmokeFlow:
             soft_fails=soft_fails,
             errors=errors,
         )
-

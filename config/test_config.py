@@ -9,6 +9,7 @@ class TestConfig:
     # 兼容 BaseTest.wait_for_loading 读取
     TEST_CONFIG = {
         "wait_timeout": 5000,
+        "timeout": settings.BROWSER_CONFIG.get("timeout", 30000),
     }
 
     EXECUTION = {
@@ -53,7 +54,7 @@ class TestConfig:
 
     # 兼容 BaseTest._save_crud_result
     _PATH_MAP = {
-        "reports": settings.RESULTS_DIR,      # 结果 JSON
+        "reports": settings.RESULTS_DIR,  # 结果 JSON
         "logs": settings.LOGS_DIR,
         "screenshots": settings.SCREENSHOTS_DIR,
         "exports": settings.EXPORTS_DIR,

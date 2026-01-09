@@ -1,0 +1,10 @@
+cases:
+  - id: query_config_material
+    name: 物料列表-查询配置-备份恢复
+    menu_path: ["基础数据", "基础资料", "物料列表", "物料列表"]
+    query_path: "/basic-data/basic-data/material-list"
+    open_button_texts: ["查询配置", "字段配置", "配置"]
+    export_button_texts: ["导出", "导出配置", "备份"]
+    change_button_texts: ["启用", "禁用"]
+    save_button_texts: ["保存", "确定"]
+    restore_button_texts: ["恢复", "恢复默认", "导入"]

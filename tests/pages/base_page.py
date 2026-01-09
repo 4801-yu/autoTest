@@ -7,6 +7,7 @@ from playwright.sync_api import Page
 from config.settings import settings
 from utils.element.element_finder import ElementFinder
 from utils.logger import get_logger
+from utils.ui.waiter import Waiter
 
 logger = get_logger("BasePage")
 
@@ -42,10 +43,7 @@ class BasePage:
 
     def wait_for_loading(self, timeout: int = 5000):
         """等待页面加载完成"""
-        try:
-            self.page.wait_for_load_state("networkidle", timeout=timeout)
-        except:
-            pass
+        Waiter(self.page).wait_for_page_loading(timeout=timeout)
 
     def get_title(self) -> str:
         """获取页面标题"""

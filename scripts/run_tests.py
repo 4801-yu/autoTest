@@ -2,10 +2,8 @@
 测试运行脚本
 """
 import sys
-import os
 import argparse
 import subprocess
-from pathlib import Path
 from typing import List, Optional
 
 from utils.logger import get_logger
@@ -21,6 +19,8 @@ def run_tests(test_paths: List[str] = None,
               retry: int = 2,
               workers: int = 4,
               html_report: bool = True,
+              k: Optional[str] = None,
+              m: Optional[str] = None,
               **kwargs) -> int:
     """
     运行测试
@@ -48,11 +48,13 @@ def run_tests(test_paths: List[str] = None,
     ]
     
     # 添加并行参数（pytest-xdist使用-n）
-    if workers > 1:
+    if workers and workers > 1:
         cmd.append(f"-n={workers}")
 
     if headless:
         cmd.append("--headless")
+    else:
+        cmd.append("--headed")
 
     if slow_mo > 0:
         cmd.append(f"--slow-mo={slow_mo}")
@@ -62,7 +64,7 @@ def run_tests(test_paths: List[str] = None,
 
     if html_report:
         from config.settings import settings
-        report_dir = settings.REPORTS_DIR / "html_reports"
+        report_dir = settings.RESULTS_DIR / "html_reports"
         report_dir.mkdir(parents=True, exist_ok=True)
 
         import time
@@ -73,6 +75,11 @@ def run_tests(test_paths: List[str] = None,
             "--html", str(report_file),
             "--self-contained-html",
         ])
+
+    if k:
+        cmd.extend(["-k", k])
+    if m:
+        cmd.extend(["-m", m])
 
     # 添加测试路径
     if test_paths:
@@ -105,10 +112,17 @@ def parse_args():
     parser = argparse.ArgumentParser(description="运行自动化测试")
 
     parser.add_argument(
+        "--suite",
+        choices=["smoke", "specs", "all"],
+        default="all",
+        help="测试套件（默认：all）"
+    )
+
+    parser.add_argument(
         "test_paths",
         nargs="*",
-        default=["tests/"],
-        help="测试路径（默认为 tests/）"
+        default=[],
+        help="额外测试路径（可选）"
     )
 
     parser.add_argument(
@@ -119,17 +133,10 @@ def parse_args():
     )
 
     parser.add_argument(
-        "--headless",
+        "--headed",
         action="store_true",
-        default=True,
-        help="无头模式运行（默认：True）"
-    )
-
-    parser.add_argument(
-        "--no-headless",
-        dest="headless",
-        action="store_false",
-        help="非无头模式运行"
+        default=False,
+        help="有头模式运行（默认：False）"
     )
 
     parser.add_argument(
@@ -169,13 +176,15 @@ def parse_args():
     )
 
     parser.add_argument(
-        "--mark",
+        "-m",
+        dest="mark",
         help="只运行指定标记的测试"
     )
 
     parser.add_argument(
-        "--skip-mark",
-        help="跳过指定标记的测试"
+        "-k",
+        dest="keyword",
+        help="按关键字过滤用例"
     )
 
     parser.add_argument(
@@ -193,23 +202,29 @@ def main():
 
     # 准备参数
     kwargs = {}
-    if args.mark:
-        kwargs["m"] = args.mark
-    if args.skip_mark:
-        kwargs["k"] = f"not {args.skip_mark}"
+    test_paths = list(args.test_paths)
+    if args.suite == "smoke":
+        test_paths.insert(0, "tests/smoke")
+    elif args.suite == "specs":
+        test_paths.insert(0, "tests/specs")
+    else:
+        test_paths.insert(0, "tests/")
+
     if args.verbose:
         kwargs["v"] = True
 
     # 运行测试
     exit_code = run_tests(
-        test_paths=args.test_paths,
+        test_paths=test_paths,
         env=args.env,
-        headless=args.headless,
+        headless=not args.headed,
         slow_mo=args.slow_mo,
         screenshot=args.screenshot,
         retry=args.retry,
         workers=args.workers,
         html_report=args.html_report,
+        k=args.keyword,
+        m=args.mark,
         **kwargs
     )
 

@@ -6,6 +6,7 @@ from .form_utils import FormUtils, create_form_utils
 from .form_handler import FormHandler, create_form_handler
 from .table_utils import TableUtils, create_table_utils
 from .dialog_utils import DialogUtils, create_dialog_utils
+from .waiter import Waiter
 
 __all__ = [
     # 表单工具
@@ -21,4 +22,5 @@ __all__ = [
     # 弹窗工具
     "DialogUtils",
     "create_dialog_utils",
+    "Waiter",
 ]

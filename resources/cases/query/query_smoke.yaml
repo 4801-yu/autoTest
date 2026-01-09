@@ -1,0 +1,10 @@
+cases:
+  - id: query_material_basic
+    name: 物料列表-查询-最小回归
+    menu_path: ["基础数据", "基础资料", "物料列表", "物料列表"]
+    query_path: "/basic-data/basic-data/material-list"
+    unique_fields: ["物料编码", "物料名称"]
+    query_fields: ["物料编码"]
+    form:
+      备注: "自动化查询"
+    min_fill: 2

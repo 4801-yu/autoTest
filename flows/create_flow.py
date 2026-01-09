@@ -1,59 +1,101 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
-from typing import Dict, Any, Optional
-from playwright.sync_api import Page
+from typing import Any, Dict, Optional
 
-from utils.ui.dialog import DialogView
-from utils.ui.notification import NotificationAsserts
-from utils.ui.table import TableView
+from utils.data.factory import DataFactory
+from utils.data.mapping_loader import get_unique_fields_for_page
+from utils.logger import get_logger
+from utils.ui.message_box import MessageBox
 
-"""
-打开新增 → 填表 → 提交 → 若出现 error notification 则记录并抛出；否则等待表格加载并做首行断言
-"""
-
-
-@dataclass
-class CreateCase:
-    # ✅ 加上这两项
-    id: Optional[str] = None
-    name: Optional[str] = None
-
-    open_button_text: str = "新增"
-    dialog_aria_label: str = "新增"
-    submit_text: str = "确定"
-    form: Dict[str, Any] = None
-    expect_error_contains: Optional[str] = None
-    assert_first_row: Dict[str, str] = None
+logger = get_logger("CreateFlow")
 
 
 class CreateFlow:
-    def __init__(self, page: Page):
+    def __init__(self, page, finder, actions, base_test):
         self.page = page
-        self.table = TableView(page)
-        self.notify = NotificationAsserts(page)
+        self.finder = finder
+        self.actions = actions
+        self.base_test = base_test
+        self.data_factory = DataFactory()
+        self.mbox = MessageBox(page)
 
-    def run(self, case: CreateCase) -> None:
-        # 打开新增
-        self.page.locator(f"button.el-button:has-text('{case.open_button_text}')").first.click()
+    def _pick_page_key(self, case_data: Dict[str, Any]) -> str:
+        return case_data.get("page_key") or case_data.get("query_path") or case_data.get("full_menu", "")
 
-        dialog = DialogView(self.page, title="新增")
-        dialog.wait_visible()
+    def _find_open_button(self, button_text: str) -> None:
+        btn = self.base_test._find_button([button_text])
+        assert btn is not None, f"未找到新增按钮: {button_text}"
+        btn.click()
 
-        # 填表
-        if case.form:
-            for label, value in case.form.items():
-                dialog.fill_field(label, value)
+    def _build_form_data(self, case_data: Dict[str, Any]) -> Dict[str, Any]:
+        overrides = case_data.get("form") or {}
+        unique_fields = case_data.get("unique_fields") or get_unique_fields_for_page(self._pick_page_key(case_data))
+        return self.data_factory.build_data(unique_fields, overrides)
 
-        # 提交
-        dialog.submit(button_text=case.submit_text)
+    def _fill_dialog(self, dialog, form_data: Dict[str, Any], case_data: Dict[str, Any]) -> Dict[str, Any]:
+        filled = self.base_test._form_handler().fill_form(form_data, container=dialog)
+        if len(filled) < case_data.get("min_fill", 1):
+            extra = self.base_test._form_handler().fill_form_smart(container=dialog)
+            for k, v in extra.items():
+                filled.setdefault(k, v)
+        return filled
 
-        # 如果期望报错：断言 notification
-        if case.expect_error_contains:
-            self.notify.assert_error_contains(case.expect_error_contains, timeout=8000)
-            return
+    def _delete_row_by_criteria(self, criteria: Dict[str, str]) -> None:
+        row_index = self.base_test._table_utils().find_row_by_data(criteria)
+        assert row_index is not None, f"清理失败：未找到行 {criteria}"
+        ok = self.base_test._table_utils().click_row_action(row_index, "删除")
+        assert ok, "清理失败：点击删除按钮失败"
+        try:
+            self.mbox.wait_visible(timeout=8000)
+            self.mbox.click_confirm()
+        except Exception:
+            pass
+        self.base_test.wait_for_loading(timeout=12000)
+        self.base_test._table_utils().wait_for_table_load(timeout=12000)
+        assert self.base_test._table_utils().find_row_by_data(criteria) is None, "清理失败：删除后仍存在"
 
-        # 正常成功：等待表格加载并断言首行
-        self.table.wait_loaded(timeout=15000)
-        if case.assert_first_row:
-            self.table.assert_first_row_contains(case.assert_first_row)
+    def run(self, case_data: Dict[str, Any]) -> Dict[str, Any]:
+        result = self.base_test._crud_result("create", "fail", "init", {"case": case_data})
+        created_criteria: Optional[Dict[str, str]] = None
+        error: Optional[Exception] = None
+
+        try:
+            open_text = case_data.get("open_button_text", "新增")
+            self._find_open_button(open_text)
+
+            dialog = self.base_test._dialog_utils().get_current_dialog()
+            assert dialog is not None, "未找到新增弹窗"
+
+            form_data = self._build_form_data(case_data)
+            filled = self._fill_dialog(dialog, form_data, case_data)
+            assert filled, "表单填充失败：未填入任何字段"
+
+            ok, msg = self.base_test._submit_dialog()
+            assert ok, msg
+
+            self.base_test.wait_for_loading(timeout=12000)
+            self.base_test._table_utils().wait_for_table_load(timeout=12000)
+
+            created_criteria = self.data_factory.pick_criteria(filled)
+            row_index = self.base_test._table_utils().find_row_by_data(created_criteria)
+            assert row_index is not None, f"新增后未找到行: {created_criteria}"
+
+            result = self.base_test._crud_result("create", "success", "创建成功", {
+                "criteria": created_criteria,
+                "filled": filled,
+            })
+            return result
+
+        except Exception as exc:
+            error = exc
+            result = self.base_test._crud_result("create", "fail", str(exc), {"criteria": created_criteria})
+            raise
+
+        finally:
+            if created_criteria:
+                try:
+                    self._delete_row_by_criteria(created_criteria)
+                except Exception as cleanup_exc:
+                    logger.error(f"创建用例清理失败: {cleanup_exc}")
+                    if error is None:
+                        raise

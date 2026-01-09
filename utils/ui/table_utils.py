@@ -8,6 +8,7 @@ from playwright.sync_api import Page, Locator
 from utils.element.element_finder import ElementFinder
 from utils.logger import get_logger
 from config.element_config import element_config
+from utils.ui.waiter import Waiter
 
 logger = get_logger("TableUtils")
 
@@ -121,19 +122,34 @@ class TableUtils:
             行索引（从0开始），未找到返回None
         """
         table_data = self.get_table_data(table_selector)
-
-        for i, row_data in enumerate(table_data):
-            match = True
-            for key, value in search_data.items():
-                if key in row_data:
-                    if str(value) not in str(row_data[key]):
+        if table_data:
+            for i, row_data in enumerate(table_data):
+                match = True
+                for key, value in search_data.items():
+                    if key in row_data:
+                        if str(value) not in str(row_data[key]):
+                            match = False
+                            break
+                    else:
                         match = False
                         break
-                else:
-                    match = False
-                    break
 
-            if match:
+                if match:
+                    return i
+
+            return None
+
+        # 兜底：无表头时，按行文本包含匹配
+        table = self._find_table(table_selector)
+        if not table:
+            return None
+        rows = self._get_table_rows(table)
+        for i, row in enumerate(rows):
+            try:
+                row_text = row.inner_text().strip()
+            except Exception:
+                continue
+            if all(str(v) in row_text for v in search_data.values()):
                 return i
 
         return None
@@ -236,21 +252,33 @@ class TableUtils:
 
             row = rows[row_index]
 
-            # 查找操作按钮
+            # 查找操作按钮（data-test 优先）
             action_btn = None
+            data_test = None
+            if action_text in ["编辑", "删除"]:
+                data_test = "edit" if action_text == "编辑" else "delete"
+            if data_test:
+                btn = row.locator(f"[data-test='{data_test}']").first
+                if btn.count() > 0 and btn.is_visible():
+                    action_btn = btn
 
-            # 方法1: 通过文本查找
-            action_elements = row.locator(f"*:has-text('{action_text}')").all()
-            for element in action_elements:
-                if element.is_visible():
-                    action_btn = element
-                    break
+            # 方法2: 通过按钮文本查找
+            if not action_btn:
+                action_elements = row.locator(
+                    f"xpath=.//button[.//span[normalize-space()='{action_text}'] or normalize-space()='{action_text}']"
+                ).all()
+                for element in action_elements:
+                    if element.is_visible():
+                        action_btn = element
+                        break
 
-            # 方法2: 查找操作列
+            # 方法3: 查找操作列
             if not action_btn:
                 operation_cells = row.locator("td:has-text('操作'), td:has-text('Action')").all()
                 for cell in operation_cells:
-                    btn = cell.locator(f"*:has-text('{action_text}')").first
+                    btn = cell.locator(
+                        f"xpath=.//button[.//span[normalize-space()='{action_text}'] or normalize-space()='{action_text}']"
+                    ).first
                     if btn.count() > 0 and btn.is_visible():
                         action_btn = btn
                         break
@@ -586,11 +614,12 @@ class TableUtils:
         headers = []
 
         try:
+            class_name = table.get_attribute("class") or ""
             # Element UI表格
-            if ".el-table" in table.get_attribute("class") or "":
+            if "el-table" in class_name:
                 header_cells = table.locator(".el-table__header th").all()
             # VXE Table
-            elif ".vxe-table" in table.get_attribute("class") or "":
+            elif "vxe-table" in class_name:
                 header_cells = table.locator(".vxe-table--header th").all()
             # 普通表格
             else:
@@ -613,11 +642,12 @@ class TableUtils:
         rows = []
 
         try:
+            class_name = table.get_attribute("class") or ""
             # Element UI表格
-            if ".el-table" in table.get_attribute("class") or "":
+            if "el-table" in class_name:
                 rows = table.locator(".el-table__body tr").all()
             # VXE Table
-            elif ".vxe-table" in table.get_attribute("class") or "":
+            elif "vxe-table" in class_name:
                 rows = table.locator(".vxe-table--body .vxe-body--row").all()
             # 普通表格
             else:
@@ -662,32 +692,7 @@ class TableUtils:
         Returns:
             是否加载完成
         """
-        try:
-            # 等待表格出现
-            self.page.wait_for_selector(".el-table, .vxe-table, table",
-                                        timeout=timeout)
-
-            # 等待加载指示器消失
-            loading_selectors = [
-                ".el-table__empty-block",
-                ".el-table__loading",
-                ".vxe-table--empty-placeholder",
-                ".vxe-table--loading",
-            ]
-
-            for selector in loading_selectors:
-                try:
-                    self.page.wait_for_selector(selector, state="hidden", timeout=5000)
-                except:
-                    pass
-
-            # 检查是否有数据
-            time.sleep(0.5)
-            return True
-
-        except Exception as e:
-            logger.warning(f"等待表格加载失败: {e}")
-            return False
+        return Waiter(self.page).wait_for_table_loading(timeout=timeout)
 
 
 # 创建表格工具的快捷函数

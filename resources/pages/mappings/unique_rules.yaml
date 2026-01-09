@@ -1,0 +1,5 @@
+pages:
+  - page: "/customer/list"
+    unique:
+      - fields: ["客户名称", "所属组织"]
+        mode: "normalize"

@@ -142,14 +142,10 @@ class PermissionLoader:
         for p in pages:
             action_path = ""
             if action_name == "all":
-                # 给 smoke 用：优先“查询”，然后“新增”，再任意
-                preferred = ["查询", "字典查询", "字典项查询", "新增", "编辑", "删除", "批量删除"]
-                for key in preferred:
-                    action_path = p.pick_action_path(key)
-                    if action_path:
-                        break
-                if not action_path:
-                    action_path = next(iter(p.api_map.values()), "")
+                # 参考 GetTree 行为：取按钮层最后一个动作
+                if p.actions:
+                    last_action = p.actions[-1]
+                    action_path = p.api_map.get(last_action, "")
             else:
                 action_path = p.pick_action_path(action_name) or p.api_map.get(action_name, "")
 
@@ -157,4 +153,3 @@ class PermissionLoader:
                 results.append((p.full_menu, p.query_path, action_path))
 
         return results
-

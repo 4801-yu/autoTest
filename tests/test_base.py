@@ -20,6 +20,7 @@ from config.settings import settings
 from config.test_config import test_config
 from utils.logger import get_logger
 from utils.ui import FormHandler, DialogUtils, TableUtils
+from utils.ui.waiter import Waiter
 
 logger = get_logger("TestBase")
 
@@ -131,11 +132,7 @@ class BaseTest:
     def wait_for_loading(self, timeout: int = None):
         """等待页面 loading 消失"""
         timeout = timeout or test_config.TEST_CONFIG.get("wait_timeout", 5000)
-        try:
-            self.page.wait_for_selector(self._LOADING_MASK_SELECTOR, state="hidden", timeout=timeout)
-        except Exception:
-            pass
-        self.page.wait_for_timeout(300)
+        Waiter(self.page).wait_for_page_loading(timeout=timeout)
 
     def wait_for_ready_anchor(self, timeout_ms: int = 10000):
         """等待页面关键锚点出现（表格/按钮等）"""

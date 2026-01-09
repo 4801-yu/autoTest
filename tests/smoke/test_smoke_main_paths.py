@@ -2,24 +2,25 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path
-from typing import List
 
 import pytest
 
 from tests.test_base import BaseTest
 from config.settings import settings
 from flows.smoke_flow import SmokeFlow, SmokePageResult
-from utils.data.permission_loader import PageSpec
+from utils.data.permission_loader import PageSpec, PermissionLoader
+from utils.paths import sanitize_filename
 from utils.logger import get_logger
 
 logger = get_logger("SmokeMainPaths")
 
-PERM_TREE_FILE = settings.RESOURCES_DIR / "trees" / "permission-tree.json"
-
-
-def _ids(spec: PageActionSpec) -> str:
+def _ids(spec: PageSpec) -> str:
     return " > ".join(spec.menu_path)
+
+
+def _load_specs() -> list[PageSpec]:
+    loader = PermissionLoader()
+    return loader.collect_page_specs()
 
 
 class TestSmokeMainPaths(BaseTest):
@@ -30,7 +31,7 @@ class TestSmokeMainPaths(BaseTest):
     """
     LOGIN_REQUIRED = False
 
-    @pytest.mark.parametrize("spec", build_page_specs(PERM_TREE_FILE), ids=_ids)
+    @pytest.mark.parametrize("spec", _load_specs(), ids=_ids)
     def test_smoke_page(self, spec: PageSpec):
         flow = SmokeFlow(self)
         result: SmokePageResult = flow.run_page(spec, soft_fail=True)
@@ -38,7 +39,8 @@ class TestSmokeMainPaths(BaseTest):
         # 落盘（便于排查）
         out_dir = settings.RESULTS_DIR / "smoke"
         out_dir.mkdir(parents=True, exist_ok=True)
-        file = out_dir / f"{spec.menu_path[-1]}_smoke.json"
+        safe_name = sanitize_filename(spec.full_menu or spec.menu_path[-1])
+        file = out_dir / f"{safe_name}_smoke.json"
         file.write_text(json.dumps(result.__dict__, ensure_ascii=False, indent=2), encoding="utf-8")
 
         # 规则：硬错误直接 fail；soft-fail 只记录不 fail

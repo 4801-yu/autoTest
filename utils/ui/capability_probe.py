@@ -68,16 +68,18 @@ class CapabilityProbe:
 
     def has_row_update(self) -> bool:
         # data-test 优先，其次文本
-        return (
-            self.page.locator("[data-test='edit']").count() > 0
-            or self.page.get_by_text("编辑", exact=True).count() > 0
-        )
+        if self.page.locator("[data-test='edit']").count() > 0:
+            return True
+        return self.page.locator(
+            "xpath=//button[.//span[normalize-space()='编辑'] or normalize-space()='编辑']"
+        ).count() > 0
 
     def has_row_delete(self) -> bool:
-        return (
-            self.page.locator("[data-test='delete']").count() > 0
-            or self.page.get_by_text("删除", exact=True).count() > 0
-        )
+        if self.page.locator("[data-test='delete']").count() > 0:
+            return True
+        return self.page.locator(
+            "xpath=//button[.//span[normalize-space()='删除'] or normalize-space()='删除']"
+        ).count() > 0
 
     def probe(self) -> ProbeResult:
         res = ProbeResult()

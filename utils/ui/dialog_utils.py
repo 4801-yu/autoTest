@@ -6,6 +6,7 @@ from typing import Optional, Tuple, Dict, Any, List
 from playwright.sync_api import Page, Locator
 
 from utils.element.element_finder import ElementFinder
+from utils.ui.waiter import Waiter
 from utils.logger import get_logger
 
 logger = get_logger("DialogUtils")
@@ -35,17 +36,7 @@ class DialogUtils:
         Returns:
             是否出现
         """
-        try:
-            self.page.wait_for_selector(
-                ".el-dialog:visible, .el-drawer:visible, .vxe-modal--box:visible, "
-                ".ant-modal:visible, [role='dialog']:visible",
-                timeout=timeout
-            )
-            time.sleep(0.2)  # 等待弹窗完全显示
-            return True
-        except Exception as e:
-            logger.debug(f"等待弹窗失败: {e}")
-            return False
+        return Waiter(self.page).wait_for_dialog(timeout=timeout)
 
     def get_current_dialog(self) -> Optional[Locator]:
         """

@@ -3,6 +3,7 @@
 """
 import re
 import time
+from datetime import datetime
 from typing import Dict, List, Optional, Tuple, Any, Union
 from playwright.sync_api import Page, Locator
 from utils.element.element_finder import ElementFinder
@@ -709,6 +710,7 @@ class FormHandler:
     def _generate_smart_data(self, label: str) -> Optional[str]:
         """根据标签生成智能测试数据"""
         label_lower = label.lower()
+        unique_suffix = datetime.now().strftime("%H%M%S%f")[-10:]
 
         # 根据字段关键词生成数据
         for field_type, keywords in element_config.FIELD_KEYWORDS.items():
@@ -719,22 +721,22 @@ class FormHandler:
                     elif field_type == "phone":
                         return data_config.generate_random_phone()
                     elif field_type == "name":
-                        return f"测试{data_config.generate_random_string(4)}"
+                        return f"测试{data_config.generate_random_string(4)}_{unique_suffix}"
                     elif field_type == "code":
-                        return f"TEST_{data_config.generate_random_string(6)}"
+                        return f"TEST_{data_config.generate_random_string(6)}_{unique_suffix}"
                     elif field_type == "amount":
                         return f"{data_config.generate_random_float(1, 1000, 2)}"
                     elif field_type == "date":
                         return data_config.generate_date()
                     elif field_type == "address":
-                        return f"测试地址{data_config.generate_random_string(4)}"
+                        return f"测试地址{data_config.generate_random_string(4)}_{unique_suffix}"
                     elif field_type == "quantity":
                         return str(data_config.generate_random_number(1, 100))
                     elif field_type == "remark":
-                        return f"测试备注{data_config.generate_random_string(6)}"
+                        return f"测试备注{data_config.generate_random_string(6)}_{unique_suffix}"
 
         # 默认生成文本
-        return f"测试{data_config.generate_random_string(6)}"
+        return f"测试{data_config.generate_random_string(6)}_{unique_suffix}"
 
     def _is_valid_email(self, email: str) -> bool:
         """检查邮箱格式是否有效"""
