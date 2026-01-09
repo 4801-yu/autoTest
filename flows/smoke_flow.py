@@ -19,6 +19,9 @@ class SmokePageResult:
     menu_path: List[str]
     query_path: Optional[str]
     declared_actions: List[str]
+    capabilities: Dict[str, bool]
+    generated_data: Dict[str, Any]
+    fields: Dict[str, List[str]]
     executed: List[str]
     soft_fails: List[str]
     errors: List[str]
@@ -106,6 +109,8 @@ class SmokeFlow:
         executed: List[str] = []
         soft_fails: List[str] = []
         errors: List[str] = []
+        generated_data: Dict[str, Any] = {}
+        fields: Dict[str, List[str]] = {"form": [], "table": [], "query": []}
 
         page_name = " > ".join(spec.menu_path)
         probe = CapabilityProbe(self.t.page)
@@ -127,6 +132,13 @@ class SmokeFlow:
 
         # 2) 探测
         caps = probe.probe()
+        capabilities = {
+            "query": bool(caps.query),
+            "reset": bool(caps.reset),
+            "create": bool(caps.create),
+            "update": bool(caps.has_update),
+            "delete": bool(caps.has_delete),
+        }
 
         # 3) 查询 + 重置（如果声明有“查询”动作）
         if spec.has_action("查询", "字典查询", "字典项查询"):
@@ -161,6 +173,8 @@ class SmokeFlow:
                 try:
                     caps.create.click()
                     filled = self._open_dialog_and_fill()
+                    generated_data.update(filled)
+                    fields["form"].extend([k for k in filled.keys() if k])
                     ok2, msg2 = self.t._submit_dialog()
                     assert ok2, msg2
 
@@ -185,6 +199,8 @@ class SmokeFlow:
                 try:
                     self._click_row_action(created_row_index, "编辑")
                     filled2 = self._open_dialog_and_fill()
+                    generated_data.update(filled2)
+                    fields["form"].extend([k for k in filled2.keys() if k])
                     dialog = self.t._dialog_utils().get_current_dialog()
                     if dialog:
                         filled2 = self._ensure_edit_change(dialog, filled2)
@@ -234,6 +250,9 @@ class SmokeFlow:
             menu_path=list(spec.menu_path),
             query_path=spec.query_path,
             declared_actions=spec.actions,
+            capabilities=capabilities,
+            generated_data=generated_data,
+            fields=fields,
             executed=executed,
             soft_fails=soft_fails,
             errors=errors,

@@ -1,8 +1,9 @@
 """
 pytest 配置文件 - 定义夹具和钩子
 """
+import html as html_lib
 import pytest
-from typing import Generator, Dict, Any
+from typing import Generator, Dict, Any, List
 from playwright.sync_api import Page, BrowserContext, Error as PlaywrightError
 from config.settings import settings
 from config.test_config import test_config
@@ -11,17 +12,15 @@ from utils.element.element_finder import create_element_finder, ElementFinder
 from utils.element.element_actions import ElementActions
 from tests.pages.login_page import LoginPage
 from utils.logger import get_logger
+from utils.paths import sanitize_filename
+from utils.reports.report_context import get_report_context
 
-import json
-import re
 import time
 
+from py.xml import html
+from pytest_html import extras
+
 logger = get_logger("conftest")
-
-
-def _sanitize_filename(name: str) -> str:
-    """生成安全的文件名，兼容 Windows 路径规则。"""
-    return re.sub(r'[<>:"/\\\\|?*\\[\\]]', "_", name)
 
 
 @pytest.fixture(scope="session")
@@ -114,7 +113,7 @@ def test_data() -> Dict[str, Any]:
 def setup_test(request, page):
     """测试设置（自动使用）"""
     # 记录测试开始
-    test_name = _sanitize_filename(request.node.name)
+    test_name = sanitize_filename(request.node.name)
     logger.info(f"开始测试: {test_name}")
 
     # 导航到首页
@@ -130,14 +129,15 @@ def setup_test(request, page):
     # 截图（如果测试失败）
     if request.node.rep_call.failed and test_config.SCREENSHOT.get("on_failure", True):
         try:
-            screenshot_dir = settings.SCREENSHOTS_DIR
-            screenshot_dir.mkdir(parents=True, exist_ok=True)
+            ctx = get_report_context(request.node)
+            ctx.ensure_artifacts_dir()
 
             timestamp = time.strftime("%Y%m%d_%H%M%S")
-            filename = f"{test_name}_{timestamp}.png"
-            screenshot_path = screenshot_dir / filename
+            filename = f"screenshot_{timestamp}.png"
+            screenshot_path = ctx.artifacts_dir / filename
 
             page.screenshot(path=str(screenshot_path), full_page=True)
+            ctx.add_artifact(screenshot_path)
             logger.info(f"测试失败截图: {screenshot_path}")
         except Exception as e:
             logger.error(f"截图失败: {e}")
@@ -145,41 +145,73 @@ def setup_test(request, page):
     logger.info(f"测试完成: {test_name}")
 
 
-@pytest.hookimpl(tryfirst=True, hookwrapper=True)
+@pytest.fixture(scope="function")
+def report_ctx(request):
+    """pytest-html 报告上下文"""
+    return get_report_context(request.node)
+
+
+def pytest_html_report_title(report):
+    report.title = test_config.REPORT.get("report_title", "自动化测试报告")
+
+
+def _user_properties_to_dict(user_properties: List[tuple[str, str]]) -> Dict[str, str]:
+    return {key: value for key, value in user_properties}
+
+
+def pytest_html_results_table_header(cells):
+    cells.insert(2, html.th("PATH"))
+    cells.insert(3, html.th("QUERY"))
+    cells.insert(4, html.th("ACTIONS"))
+    cells.insert(5, html.th("ARTIFACTS"))
+    cells.insert(6, html.th("DATA"))
+    cells.insert(7, html.th("FIELDS"))
+
+
+def pytest_html_results_table_row(report, cells):
+    props = _user_properties_to_dict(getattr(report, "user_properties", []))
+    menu_path = props.get("PATH", "")
+    if menu_path:
+        cells[1] = html.td(html_lib.escape(menu_path))
+    cells.insert(2, html.td(html_lib.escape(props.get("PATH", ""))))
+    cells.insert(3, html.td(html_lib.escape(props.get("QUERY", ""))))
+    cells.insert(4, html.td(html_lib.escape(props.get("ACTIONS", ""))))
+    cells.insert(5, html.td(html_lib.escape(props.get("ARTIFACTS", ""))))
+    cells.insert(6, html.td(html_lib.escape(props.get("DATA", ""))))
+    cells.insert(7, html.td(html_lib.escape(props.get("FIELDS", ""))))
+
+
+@pytest.hookimpl(hookwrapper=True)
 def pytest_runtest_makereport(item, call):
-    """获取测试结果"""
-    # 执行所有其他钩子以获取报告对象
     outcome = yield
     rep = outcome.get_result()
-
-    # 将报告对象附加到测试节点
     setattr(item, f"rep_{rep.when}", rep)
 
-    if rep.when == "call" and rep.failed:
-        try:
-            results_dir = settings.RESULTS_DIR / "failures"
-            results_dir.mkdir(parents=True, exist_ok=True)
-            timestamp = time.strftime("%Y%m%d_%H%M%S")
-            safe_name = _sanitize_filename(item.nodeid.replace("/", "_").replace("::", "__"))
-            data = {
-                "nodeid": item.nodeid,
-                "when": rep.when,
-                "outcome": rep.outcome,
-                "longrepr": str(rep.longrepr),
-                "timestamp": timestamp,
-            }
+    if rep.when != "call":
+        return
 
-            page = item.funcargs.get("page")
-            screenshot_path = None
-            if page is not None and test_config.SCREENSHOT.get("on_failure", True):
-                screenshot_dir = settings.SCREENSHOTS_DIR
-                screenshot_dir.mkdir(parents=True, exist_ok=True)
-                screenshot_path = screenshot_dir / f"{safe_name}_{timestamp}.png"
+    ctx = get_report_context(item)
+    if rep.failed:
+        ctx.add_error(str(rep.longrepr))
+        page = item.funcargs.get("page")
+        if page is not None and test_config.SCREENSHOT.get("on_failure", True):
+            try:
+                ctx.ensure_artifacts_dir()
+                timestamp = time.strftime("%Y%m%d_%H%M%S")
+                screenshot_path = ctx.artifacts_dir / f"screenshot_{timestamp}.png"
                 page.screenshot(path=str(screenshot_path), full_page=True)
-                data["screenshot"] = str(screenshot_path)
+                ctx.add_artifact(screenshot_path)
+            except Exception as e:
+                logger.error(f"截图失败: {e}")
 
-            out_file = results_dir / f"{safe_name}_{timestamp}.json"
-            out_file.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-            logger.info(f"失败信息已保存: {out_file}")
-        except Exception as e:
-            logger.error(f"保存失败信息异常: {e}")
+    ctx.finalize()
+    ctx.write_context()
+
+    if not hasattr(rep, "user_properties"):
+        rep.user_properties = []
+    rep.user_properties.extend(ctx.to_user_properties())
+
+    details_html = ctx.to_html_details()
+    rep.extra = getattr(rep, "extra", [])
+    if details_html:
+        rep.extra.append(extras.html(details_html))

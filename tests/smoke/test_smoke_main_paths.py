@@ -32,9 +32,15 @@ class TestSmokeMainPaths(BaseTest):
     LOGIN_REQUIRED = False
 
     @pytest.mark.parametrize("spec", _load_specs(), ids=_ids)
-    def test_smoke_page(self, spec: PageSpec):
+    def test_smoke_page(self, spec: PageSpec, report_ctx):
+        report_ctx.set_paths(" > ".join(spec.menu_path), spec.query_path)
+        report_ctx.set_actions(spec.actions)
+
         flow = SmokeFlow(self)
         result: SmokePageResult = flow.run_page(spec, soft_fail=True)
+        report_ctx.set_capabilities(result.capabilities)
+        report_ctx.add_data(result.generated_data)
+        report_ctx.add_fields("form", result.fields.get("form", []))
 
         # 落盘（便于排查）
         out_dir = settings.RESULTS_DIR / "smoke"
@@ -45,8 +51,20 @@ class TestSmokeMainPaths(BaseTest):
 
         # 规则：硬错误直接 fail；soft-fail 只记录不 fail
         if result.errors:
+            for err in result.errors:
+                report_ctx.add_error(err)
             pytest.fail(f"{result.page} 执行失败: {result.errors} | soft={result.soft_fails}")
 
         # 你也可以选择：soft-fail 计入 pytest 警告（不失败）
         if result.soft_fails:
+            for sf in result.soft_fails:
+                report_ctx.add_soft_fail(sf)
             logger.warning(f"{result.page} soft-fail: {result.soft_fails}")
+
+        try:
+            table = self.page.locator(".vxe-table, .el-table, table").first
+            if table.count() > 0 and table.is_visible():
+                meta = self._table_utils().get_column_meta(table)
+                report_ctx.add_fields("table", meta.headers)
+        except Exception:
+            pass
