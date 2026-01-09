@@ -273,7 +273,32 @@ class TableUtils:
 
             row = rows[row_index]
 
-            # 查找复选框
+            # vxe-table：行内复选框（无 input），必须在 row 范围内定位，避免点到表头全选
+            vxe_checkbox = row.locator("span.vxe-cell--checkbox").first
+            if vxe_checkbox.count() > 0 and vxe_checkbox.is_visible():
+                vxe_icon = vxe_checkbox.locator("span.vxe-checkbox--icon").first
+                checkbox_class = vxe_checkbox.get_attribute("class") or ""
+                icon_class = vxe_icon.get_attribute("class") or ""
+                is_checked = ("is--checked" in checkbox_class) or ("vxe-table-icon-checkbox-checked-fill" in icon_class)
+                if not is_checked:
+                    if vxe_checkbox.is_visible():
+                        vxe_checkbox.click()
+                    elif vxe_icon.count() > 0 and vxe_icon.is_visible():
+                        vxe_icon.click()
+                    time.sleep(0.05)
+                    checkbox_class = vxe_checkbox.get_attribute("class") or ""
+                    icon_class = vxe_icon.get_attribute("class") or ""
+                    is_checked = ("is--checked" in checkbox_class) or (
+                        "vxe-table-icon-checkbox-checked-fill" in icon_class
+                    )
+                if not is_checked:
+                    logger.warning(
+                        f"vxe 行勾选失败: row={row_index}, checkbox_class={checkbox_class}, icon_class={icon_class}"
+                    )
+                    return False
+                return True
+
+            # 非 vxe-table：input checkbox
             checkbox = row.locator("input[type='checkbox']").first
             if checkbox.count() > 0 and checkbox.is_visible():
                 if not checkbox.is_checked():
@@ -282,6 +307,7 @@ class TableUtils:
                 return True
 
             # 如果没有复选框，点击行
+            logger.warning("未找到行内复选框，回退为点击行选择")
             row.click()
             time.sleep(0.1)
 
