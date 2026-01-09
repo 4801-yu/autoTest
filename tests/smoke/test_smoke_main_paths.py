@@ -1,14 +1,13 @@
 # tests/smoke/test_smoke_main_paths.py
 from __future__ import annotations
 
-import json
-
 import pytest
 
 from tests.test_base import BaseTest
 from config.settings import settings
 from flows.smoke_flow import SmokeFlow, SmokePageResult
 from utils.data.permission_loader import PageSpec, PermissionLoader
+from utils.helpers import write_json
 from utils.paths import sanitize_filename
 from utils.logger import get_logger
 
@@ -33,7 +32,9 @@ class TestSmokeMainPaths(BaseTest):
 
     @pytest.mark.parametrize("spec", _load_specs(), ids=_ids)
     def test_smoke_page(self, spec: PageSpec, report_ctx):
-        report_ctx.set_paths(" > ".join(spec.menu_path), spec.query_path)
+        display_name = " > ".join(spec.menu_path)
+        report_ctx.set_display_name(display_name)
+        report_ctx.set_paths(display_name, spec.query_path)
         report_ctx.set_actions(spec.actions)
 
         flow = SmokeFlow(self)
@@ -47,7 +48,7 @@ class TestSmokeMainPaths(BaseTest):
         out_dir.mkdir(parents=True, exist_ok=True)
         safe_name = sanitize_filename(spec.full_menu or spec.menu_path[-1])
         file = out_dir / f"{safe_name}_smoke.json"
-        file.write_text(json.dumps(result.__dict__, ensure_ascii=False, indent=2), encoding="utf-8")
+        write_json(file, result.__dict__)
 
         # 规则：硬错误直接 fail；soft-fail 只记录不 fail
         if result.errors:

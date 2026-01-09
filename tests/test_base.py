@@ -19,6 +19,7 @@ from playwright.sync_api import Page, Locator
 from config.settings import settings
 from config.test_config import test_config
 from utils.logger import get_logger
+from utils.helpers import write_json
 from utils.ui import FormHandler, DialogUtils, TableUtils
 from utils.ui.waiter import Waiter
 
@@ -441,9 +442,7 @@ class BaseTest:
             report_dir.mkdir(parents=True, exist_ok=True)
 
             file_path = report_dir / filename
-            import json
-            with open(file_path, "w", encoding="utf-8") as f:
-                json.dump(result, f, ensure_ascii=False, indent=2)
+            write_json(file_path, result)
 
             logger.info(f"测试结果已保存: {file_path}")
         except Exception as e:

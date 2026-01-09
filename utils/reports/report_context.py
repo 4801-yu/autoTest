@@ -8,6 +8,7 @@ import html
 import json
 
 from config.settings import settings
+from utils.helpers import write_json
 from utils.paths import sanitize_filename
 
 
@@ -24,6 +25,8 @@ class ReportContext:
     work_id: str
     test_id: str
     nodeid: str
+    display_name: str = ""
+    test_title: str = ""
     menu_path: str = ""
     query_path: str = ""
     actions: List[str] = field(default_factory=list)
@@ -44,6 +47,10 @@ class ReportContext:
         self.menu_path = menu_path or ""
         if query_path is not None:
             self.query_path = query_path
+
+    def set_display_name(self, display_name: str) -> None:
+        self.display_name = display_name or ""
+        self.test_title = self.display_name
 
     def set_actions(self, actions: List[str]) -> None:
         self.actions = list(dict.fromkeys(actions))
@@ -95,6 +102,8 @@ class ReportContext:
             "work_id": self.work_id,
             "test_id": self.test_id,
             "nodeid": self.nodeid,
+            "display_name": self.display_name,
+            "test_title": self.test_title or self.display_name,
             "menu_path": self.menu_path,
             "query_path": self.query_path,
             "actions": self.actions,
@@ -112,7 +121,7 @@ class ReportContext:
     def write_context(self) -> Path:
         self.ensure_artifacts_dir()
         path = self.artifacts_dir / "context.json"
-        path.write_text(_format_json(self.to_dict()), encoding="utf-8")
+        write_json(path, self.to_dict())
         return path
 
     def summarize_data(self) -> str:
@@ -135,6 +144,7 @@ class ReportContext:
 
     def to_user_properties(self) -> List[tuple[str, str]]:
         return [
+            ("DISPLAY_NAME", self.display_name),
             ("PATH", self.menu_path),
             ("QUERY", self.query_path),
             ("ACTIONS", ", ".join(self.actions)),
@@ -147,7 +157,14 @@ class ReportContext:
         return f"<details><summary>{html.escape(title)}</summary><pre>{html.escape(body)}</pre></details>"
 
     def to_html_details(self) -> str:
+        metadata = {
+            "menu_path": self.menu_path,
+            "query_path": self.query_path,
+            "actions": self.actions,
+            "generated_data": self.generated_data,
+        }
         parts = [
+            self._details_block("Metadata", _format_json(metadata)),
             self._details_block("Generated Data", _format_json(self.generated_data)),
             self._details_block("Page Fields", _format_json(self.fields)),
             self._details_block("Capability Probe", _format_json(self.capabilities)),

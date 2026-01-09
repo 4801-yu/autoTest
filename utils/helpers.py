@@ -21,6 +21,24 @@ from utils.logger import get_logger
 logger = get_logger("helpers")
 
 
+def write_json(path: Union[str, Path], data: Any) -> None:
+    """写入 JSON 文件（UTF-8，非 ASCII 转义）。"""
+    file_path = Path(path)
+    file_path.parent.mkdir(parents=True, exist_ok=True)
+    with file_path.open("w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=2)
+
+
+def decode_escaped_unicode(text: str) -> str:
+    """仅用于展示层：解码包含 \\uXXXX 的字符串。"""
+    if "\\u" not in text:
+        return text
+    try:
+        return text.encode("utf-8").decode("unicode_escape")
+    except Exception:
+        return text
+
+
 class Helpers:
     """通用助手类"""
 
@@ -159,11 +177,8 @@ class Helpers:
             indent: 缩进
             ensure_ascii: 是否确保 ASCII
         """
-        file_path = Path(file_path)
-        file_path.parent.mkdir(parents=True, exist_ok=True)
-
-        with open(file_path, 'w', encoding='utf-8') as f:
-            json.dump(data, f, indent=indent, ensure_ascii=ensure_ascii)
+        _ = indent, ensure_ascii
+        write_json(file_path, data)
 
     @staticmethod
     def read_yaml_file(file_path: Union[str, Path]) -> Any:

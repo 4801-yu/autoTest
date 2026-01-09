@@ -19,6 +19,7 @@ class SmokePageResult:
     menu_path: List[str]
     query_path: Optional[str]
     declared_actions: List[str]
+    display_name: str
     capabilities: Dict[str, bool]
     generated_data: Dict[str, Any]
     fields: Dict[str, List[str]]
@@ -123,6 +124,7 @@ class SmokeFlow:
                 menu_path=list(spec.menu_path),
                 query_path=spec.query_path,
                 declared_actions=spec.actions,
+                display_name=page_name,
                 executed=executed,
                 soft_fails=soft_fails,
                 errors=["导航失败"],
@@ -250,6 +252,7 @@ class SmokeFlow:
             menu_path=list(spec.menu_path),
             query_path=spec.query_path,
             declared_actions=spec.actions,
+            display_name=page_name,
             capabilities=capabilities,
             generated_data=generated_data,
             fields=fields,

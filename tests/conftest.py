@@ -2,6 +2,8 @@
 pytest 配置文件 - 定义夹具和钩子
 """
 import html as html_lib
+import logging
+import os
 import pytest
 from typing import Generator, Dict, Any, List, Tuple
 from playwright.sync_api import Page, BrowserContext, Error as PlaywrightError
@@ -13,6 +15,7 @@ from utils.element.element_actions import ElementActions
 from tests.pages.login_page import LoginPage
 from utils.logger import get_logger
 from utils.paths import sanitize_filename
+from utils.helpers import decode_escaped_unicode
 from utils.reports.report_context import get_report_context
 
 import time
@@ -20,7 +23,15 @@ import time
 from py.xml import html
 from pytest_html import extras
 
+if os.name == "nt":
+    os.environ.setdefault("PYTHONUTF8", "1")
+
 logger = get_logger("conftest")
+
+for handler in logging.getLogger().handlers:
+    if isinstance(handler, logging.FileHandler):
+        handler.setFormatter(handler.formatter)
+        handler.encoding = "utf-8"
 
 
 @pytest.fixture(scope="session")
@@ -170,10 +181,10 @@ def pytest_html_results_table_header(cells):
 
 def pytest_html_results_table_row(report, cells):
     props = _user_properties_to_dict(getattr(report, "user_properties", []))
-    menu_path = props.get("PATH", "")
-    if menu_path:
-        cells[1] = html.td(html_lib.escape(menu_path))
-    cells.insert(2, html.td(html_lib.escape(props.get("PATH", ""))))
+    display_name = props.get("DISPLAY_NAME", "") or props.get("PATH", "")
+    nodeid = decode_escaped_unicode(report.nodeid)
+    cells[1] = html.td(html_lib.escape(nodeid))
+    cells.insert(2, html.td(html_lib.escape(display_name)))
     cells.insert(3, html.td(html_lib.escape(props.get("QUERY", ""))))
     cells.insert(4, html.td(html_lib.escape(props.get("ACTIONS", ""))))
     cells.insert(5, html.td(html_lib.escape(props.get("ARTIFACTS", ""))))
