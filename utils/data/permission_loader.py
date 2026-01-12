@@ -13,7 +13,6 @@ logger = get_logger("PermissionLoader")
 
 @dataclass
 class PageSpec:
-    # 你现有 smoke/baseTest 需要的核心字段
     menu_path: Tuple[str, ...]                 # ("基础数据", "基础资料", "客户列表", "客户列表")
     full_menu: str                              # "基础数据-基础资料-客户列表-客户列表"
     query_path: str                             # 取第一个“客户列表”的 path

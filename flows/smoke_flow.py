@@ -120,6 +120,8 @@ class SmokeFlow:
 
         # 1) 导航
         ok = self.t.navigate_to(spec.menu_path, query_path=spec.query_path)
+        # Todo 错误处理
+        self.t._check_error_notification()
         if not ok:
             return SmokePageResult(
                 page=page_name,

@@ -227,7 +227,7 @@ class BaseTest:
         except Exception:
             pass
 
-    # ---------------- CRUD 复用方法 ----------------
+    # ---------------- 点击菜单项导航方法 ----------------
     def _navigate_to_page(self, menu_path: Tuple[str, ...]) -> bool:
         """
         菜单点击导航（保留你现有语义，但增强稳定性）：

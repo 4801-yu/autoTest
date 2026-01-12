@@ -67,11 +67,10 @@ class CapabilityProbe:
         return self._by_data_test("reset") or self._by_button_text("重置")
 
     def find_create(self) -> Optional[Locator]:
-        return self._by_data_test("create") or self._by_button_text("新增")
+        return self._by_data_test("insert") or self._by_button_text("新增")
 
     def has_row_update(self) -> bool:
-        # data-test 优先，其次文本
-        if self.page.locator("[data-test='edit']").count() > 0:
+        if self.page.locator("xpath=//*[contains(@data-test, 'edit')]").count() > 0:
             return True
         return self.page.locator(
             "xpath=//button[.//span[normalize-space()='编辑'] or normalize-space()='编辑']"
@@ -90,7 +89,6 @@ class CapabilityProbe:
         return (
             self._by_data_test("delete-batch")
             or self._by_button_text("批量删除")
-            or self._by_button_text("删除选中")
             or self._by_button_text("Delete Selected")
         )
 

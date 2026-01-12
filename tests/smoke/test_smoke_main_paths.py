@@ -13,8 +13,9 @@ from utils.logger import get_logger
 
 logger = get_logger("SmokeMainPaths")
 
+
 def _ids(spec: PageSpec) -> str:
-    return " > ".join(spec.menu_path)
+    return "  ".join(spec.menu_path)
 
 
 def _load_specs() -> list[PageSpec]:
