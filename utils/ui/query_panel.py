@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any, Optional
+from typing import Any, List, Optional
 from playwright.sync_api import Page, Locator
 
 
@@ -24,6 +24,54 @@ class QueryPanel:
         return r.locator("div.el-form-item").filter(
             has=r.locator(f":is(span.fc-form-title, label.el-form-item__label):has-text('{label}')")
         ).first
+
+    def _normalize_label(self, text: str) -> str:
+        return (text or "").strip().rstrip(":：*")
+
+    def get_query_fields(self) -> List[str]:
+        labels: List[str] = []
+        root = self.root()
+        label_nodes = root.locator("span.fc-form-title, label.el-form-item__label").all()
+        for node in label_nodes:
+            try:
+                if not node.is_visible():
+                    continue
+                text = self._normalize_label(node.inner_text())
+                if text:
+                    labels.append(text)
+            except Exception:
+                continue
+        return labels
+
+    def get_field_content(self, label: str) -> Optional[Locator]:
+        item = self._form_item_by_label(label)
+        if item.count() == 0:
+            return None
+        content = item.locator(".el-form-item__content").first
+        if content.count() == 0:
+            return None
+        return content
+
+    def ensure_expanded(self) -> bool:
+        btn = self.page.locator(
+            "xpath=//button[.//span[normalize-space()='展开' or normalize-space()='收起' or normalize-space()='展开/收起'] "
+            "or normalize-space()='展开' or normalize-space()='收起' or normalize-space()='展开/收起']"
+        )
+        if btn.count() == 0:
+            return False
+
+        for i in range(min(btn.count(), 5)):
+            candidate = btn.nth(i)
+            if not candidate.is_visible():
+                continue
+            text = (candidate.inner_text() or "").strip()
+            if text in {"展开", "展开/收起"} or ("展开" in text and "收起" not in text):
+                candidate.click()
+                self.page.wait_for_timeout(200)
+                return True
+            if "收起" in text:
+                return False
+        return False
 
     def set_field(self, label: str, value: Any) -> None:
         item = self._form_item_by_label(label)

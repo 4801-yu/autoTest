@@ -10,6 +10,7 @@ from utils.data.permission_loader import PageSpec
 from utils.logger import get_logger
 from utils.ui.capability_probe import CapabilityProbe
 from utils.ui.message_box import MessageBox
+from utils.ui.query_check import QueryChecker
 
 logger = get_logger("SmokeFlow")
 
@@ -27,6 +28,7 @@ class SmokePageResult:
     executed: List[str]
     soft_fails: List[str]
     errors: List[str]
+    query_check: Dict[str, Any]
 
 
 class SmokeFlow:
@@ -114,6 +116,7 @@ class SmokeFlow:
         generated_data: Dict[str, Any] = {}
         fields: Dict[str, List[str]] = {"form": [], "table": [], "query": []}
         capabilities: Dict[str, bool] = {}
+        query_check: Dict[str, Any] = {}
 
         page_name = " > ".join(spec.menu_path)
         probe = CapabilityProbe(self.t.page)
@@ -139,6 +142,7 @@ class SmokeFlow:
                 executed=executed,
                 soft_fails=soft_fails,
                 errors=errors,
+                query_check=query_check,
             )
 
         self.t.wait_for_ready_anchor(timeout_ms=12000)
@@ -155,26 +159,21 @@ class SmokeFlow:
             "delete": bool(caps.delete_batch),
         }
 
-        # 3) 查询 + 重置（如果声明有“查询”动作）
+        # 3) 查询字段逐一验证（如果声明有“查询”动作）
         if spec.has_action("查询", "字典查询", "字典项查询"):
             if not caps.query:
                 msg = "声明有查询权限，但UI未探测到查询按钮"
                 (soft_fails if soft_fail else errors).append(msg)
             else:
                 try:
-                    caps.query.click()
-                    self.t.wait_for_loading(timeout=8000)
-                    executed.append("query")
+                    checker = QueryChecker(self.t)
+                    query_check = checker.run(page_name)
+                    fields["query"].extend(query_check.get("query_fields", []))
+                    soft_fails.extend(query_check.get("soft_fails", []))
+                    errors.extend(query_check.get("errors", []))
+                    executed.append("query_check")
                 except Exception as e:
                     errors.append(f"查询执行失败: {e}")
-
-            if caps.reset:
-                try:
-                    caps.reset.click()
-                    self.t.wait_for_loading(timeout=8000)
-                    executed.append("reset")
-                except Exception as e:
-                    errors.append(f"重置执行失败: {e}")
 
         # 4) 新增（如果声明有新增）
         created_criteria: Optional[Dict[str, str]] = None
@@ -281,4 +280,5 @@ class SmokeFlow:
             executed=executed,
             soft_fails=soft_fails,
             errors=errors,
+            query_check=query_check,
         )
