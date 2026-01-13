@@ -1,104 +1,116 @@
+"""
+模块职责:
+- 运行时探测组件差异与布局差异，集中管理页面能力判断。
+- 避免在各工具类中散落 if/else 判断。
+
+典型使用方式:
+    probe = CapabilityProbe(page)
+    if probe.is_vxe_table():
+        ...
+
+常见失败原因与排查:
+- 页面尚未渲染导致探测不准确: 使用 Waiter.page_ready 后再调用。
+"""
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from typing import List, Optional, Dict
+from dataclasses import dataclass
+from typing import Optional
 
 from playwright.sync_api import Page, Locator
 
 from utils.logger import get_logger
-from config.test_config import test_config
 
 logger = get_logger("CapabilityProbe")
 
 
 @dataclass
-class ProbeResult:
-    query: Optional[Locator] = None
-    reset: Optional[Locator] = None
-    create: Optional[Locator] = None
-    # 行内按钮一般不做全局 locator，这里只标记“页面是否可见/可点”
-    has_update: bool = False
-    has_delete: bool = False
-    delete_row: bool = False
-    delete_batch: Optional[Locator] = None
-    soft_fails: List[str] = field(default_factory=list)
+class FormLayoutMeta:
+    """表单布局元信息。"""
+
+    label_position: str
+    label_width: Optional[str]
+    required_marker: str
 
 
 class CapabilityProbe:
-    """
-    页面能力探测（data-test > 文本）
-    - 全局按钮：查询/重置/新增
-    - 行内动作：编辑/删除（探测是否存在）
-    """
+    """集中式能力探测器：识别 UI 组件类型与布局特征。"""
 
-    def __init__(self, page: Page):
+    def __init__(self, page: Page) -> None:
+        """
+        初始化能力探测器。
+
+        Args:
+            page: Playwright 页面对象。
+
+        Example:
+            probe = CapabilityProbe(page)
+            probe.is_element_plus()
+        """
         self.page = page
 
-    def _first_visible(self, loc: Locator) -> Optional[Locator]:
+    def is_vxe_table(self) -> bool:
+        """判断是否使用 vxe-table 组件。"""
+        return self.page.locator(".vxe-table").count() > 0
+
+    def is_element_plus(self) -> bool:
+        """判断是否使用 Element Plus 组件。"""
+        return self.page.locator(".el-overlay").count() > 0
+
+    def has_loading_mask(self) -> bool:
+        """判断是否存在常见 loading mask。"""
+        return self.page.locator(".el-loading-mask, .vxe-loading, .ant-spin").count() > 0
+
+    def locate_table_root(self) -> Locator:
+        """
+        定位表格根节点。
+
+        Returns:
+            表格根节点 Locator。
+        """
+        if self.is_vxe_table():
+            return self.page.locator(".vxe-table").first
+        return self.page.locator(".el-table").first
+
+    def locate_query_panel_root(self) -> Locator:
+        """
+        定位查询面板根节点。
+
+        Returns:
+            查询面板 Locator。
+        """
+        selectors = [
+            ".query-panel",
+            ".search-panel",
+            ".el-form",
+            ".vxe-form",
+        ]
+        for selector in selectors:
+            locator = self.page.locator(selector)
+            if locator.count() > 0:
+                return locator.first
+        return self.page.locator("body")
+
+    def detect_form_layout(self) -> FormLayoutMeta:
+        """
+        探测表单布局信息。
+
+        Returns:
+            FormLayoutMeta，包括 label 位置、宽度与必填标识方式。
+        """
+        label_position = "left"
+        label_width = None
+        required_marker = "*"
         try:
-            if loc.count() == 0:
-                return None
-            for i in range(min(loc.count(), 20)):
-                el = loc.nth(i)
-                if el.is_visible() and el.is_enabled():
-                    return el
+            form = self.page.locator(".el-form, .vxe-form").first
+            label = form.locator(".el-form-item__label, .vxe-form--item-title").first
+            label_width = label.evaluate("(node) => window.getComputedStyle(node).width")
+            if label.evaluate("(node) => window.getComputedStyle(node).textAlign") == "right":
+                label_position = "right"
+            if form.locator(".is-required").count() > 0:
+                required_marker = "*"
         except Exception:
-            return None
-        return None
+            logger.debug("表单布局探测失败，使用默认值")
+        return FormLayoutMeta(label_position=label_position, label_width=label_width, required_marker=required_marker)
 
-    def _by_data_test(self, data_test: str) -> Optional[Locator]:
-        return self._first_visible(self.page.locator(f"[data-test='{data_test}']"))
 
-    def _by_button_text(self, text: str) -> Optional[Locator]:
-        # 兼容 element-plus: button > span
-        loc = self.page.locator(
-            f"xpath=//button[.//span[normalize-space()='{text}'] or normalize-space()='{text}']"
-        )
-        el = self._first_visible(loc)
-        if el:
-            return el
-        # 兜底：直接文本
-        return self._first_visible(self.page.get_by_text(text))
-
-    def find_query(self) -> Optional[Locator]:
-        return self._by_data_test("query") or self._by_button_text("查询")
-
-    def find_reset(self) -> Optional[Locator]:
-        return self._by_data_test("reset") or self._by_button_text("重置")
-
-    def find_create(self) -> Optional[Locator]:
-        return self._by_data_test("insert") or self._by_button_text("新增")
-
-    def has_row_update(self) -> bool:
-        if self.page.locator("xpath=//*[contains(@data-test, 'edit')]").count() > 0:
-            return True
-        return self.page.locator(
-            "xpath=//button[.//span[normalize-space()='编辑'] or normalize-space()='编辑']"
-        ).count() > 0
-
-    def has_row_delete(self) -> bool:
-        if not test_config.ENABLE_ROW_DELETE:
-            return False
-        if self.page.locator("[data-test='delete']").count() > 0:
-            return True
-        return self.page.locator(
-            "xpath=//button[.//span[normalize-space()='删除'] or normalize-space()='删除']"
-        ).count() > 0
-
-    def find_batch_delete(self) -> Optional[Locator]:
-        return (
-            self._by_data_test("delete-batch")
-            or self._by_button_text("批量删除")
-            or self._by_button_text("Delete Selected")
-        )
-
-    def probe(self) -> ProbeResult:
-        res = ProbeResult()
-        res.query = self.find_query()
-        res.reset = self.find_reset()
-        res.create = self.find_create()
-        res.has_update = self.has_row_update()
-        res.delete_row = self.has_row_delete()
-        res.delete_batch = self.find_batch_delete()
-        res.has_delete = bool(res.delete_batch) or res.delete_row
-        return res
+__all__ = ["CapabilityProbe", "FormLayoutMeta"]

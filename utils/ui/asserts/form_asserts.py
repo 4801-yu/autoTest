@@ -1,20 +1,15 @@
-"""表单断言适配层。"""
+"""表单断言封装。"""
+from typing import Any
 
-from utils.ui.form_handler import FormHandler
+from utils.ui.form_utils import FormUtils
 
 
 class FormAsserts:
-    """表单断言适配层。"""
+    """表单断言工具。"""
 
-    def __init__(self, form_handler: FormHandler):
-        self.form_handler = form_handler
+    def __init__(self, form_utils: FormUtils) -> None:
+        self.form_utils = form_utils
 
-    def assert_field_visible(self, label: str) -> None:
-        """断言字段可见。"""
-        # TODO: 等待 DOM 接入
-        pass
-
-    def assert_field_value(self, label: str, expected) -> None:
-        """断言字段值。"""
-        # TODO: 等待 DOM 接入
-        pass
+    def assert_field_equals(self, root, label: str, expected: Any) -> None:
+        value = self.form_utils.get(root, label, strict=False)
+        assert value == expected, f"字段 {label} 不匹配: 期望 {expected} 实际 {value}"

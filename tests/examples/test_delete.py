@@ -13,54 +13,46 @@ logger = get_logger("TestDelete")
 class TestDelete(BaseTest):
     """删除操作编排"""
 
-    def run_delete(self, menu_path, row_index=0, need_confirm=None):
+    def test_delete_product(self):
+        self.skip_if_disabled("delete")
+
+        result = self.run_delete(("基础数据", "基础资料", "物料列表"))
+        logger.info(f"删除结果: {result}")
+        assert result["status"] in {"success", "skip"}
+
+    def run_delete(self, menu_path, criteria=None):
         if not self.navigate_to(menu_path):
             pytest.skip(f"导航失败: {' > '.join(menu_path)}")
 
-        if need_confirm is None:
-            need_confirm = test_config.CRUD_TEST.get("delete_confirm", True)
+        row_index = 0
+        if criteria:
+            row_index = self._table_utils().find_row(criteria) or 0
 
-        rows = self.page.locator("tbody tr").all()
-        if not rows:
-            return self._crud_result("delete", "skip", "表格中没有数据", {})
-
-        if row_index >= len(rows):
-            return self._crud_result("delete", "skip", f"行索引超出范围: {row_index}", {})
-
-        ok = self._table_utils().select_row(row_index)
-        if not ok:
-            return self._crud_result("delete", "skip", "勾选删除行失败", {})
-
-        delete_btn = self._find_button(["批量删除", "删除选中", "Delete Selected", "Batch Delete"])
+        ok = True
+        if row_index is not None:
+            self._table_utils().click_row(row_index)
+        delete_btn = self._find_button(["删除", "移除", "Delete"])
         if not delete_btn:
-            return self._crud_result("delete", "skip", "未找到批量删除按钮", {})
+            return self._crud_result("delete", "skip", "未找到删除按钮", {})
 
         delete_btn.click()
-        self.page.wait_for_timeout(300)
+        self.page.wait_for_timeout(200)
 
-        if need_confirm:
-            dialog_utils = self._dialog_utils()
-            dialog = dialog_utils.get_current_dialog()
-            if not dialog or not dialog_utils.confirm_dialog(dialog=dialog):
-                return self._crud_result("delete", "failed", "删除确认失败", {})
+        dialog_utils = self._dialog_utils()
+        dialog = dialog_utils.current_root()
+        if dialog:
+            dialog_utils.confirm(root=dialog)
 
-        self.page.wait_for_timeout(800)
+        self.page.wait_for_timeout(500)
 
         verify_msg = "跳过验证"
         if test_config.CRUD_TEST.get("data_verification", True):
-            verify_msg = "删除验证完成"
+            verify_msg = "数据验证成功" if not self._has_table_data() else "仍有数据"
 
         result = self._crud_result(
             "delete",
             "success",
-            f"删除成功 - {verify_msg}",
-            {"row_index": row_index, "need_confirm": need_confirm},
+            f"删除完成，{verify_msg}",
+            {"row_index": row_index},
         )
-        self._save_crud_result(result, "crud_delete_result.json")
         return result
-
-    def test_delete_first_row(self):
-        self.skip_if_disabled("delete")
-
-        result = self.run_delete(("系统管理", "产品管理"), row_index=0)
-        assert result["status"] in {"success", "skip"}

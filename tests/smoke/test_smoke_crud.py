@@ -6,7 +6,7 @@ from tests.test_base import BaseTest
 from config.settings import settings
 from flows.smoke_flow import SmokeFlow, SmokePageResult
 from utils.data.permission_loader import PageSpec, PermissionLoader
-from utils.helpers import write_json
+from utils.helpers import write_json, UIAutomationError
 from utils.paths import sanitize_filename
 from utils.logger import get_logger
 
@@ -41,7 +41,6 @@ class TestSmokeCrud(BaseTest):
         result: SmokePageResult = flow.run_page(spec, soft_fail=True)
         report_ctx.set_capabilities(result.capabilities)
         report_ctx.add_data(result.generated_data)
-        report_ctx.add_fields("form", result.fields.get("form", []))
 
         # 落盘（便于排查）
         out_dir = settings.RESULTS_DIR / "smoke"
@@ -53,19 +52,24 @@ class TestSmokeCrud(BaseTest):
         # 规则：硬错误直接 fail；soft-fail 只记录不 fail
         if result.errors:
             for err in result.errors:
-                report_ctx.add_error(err)
+                report_ctx.add_error(
+                    UIAutomationError(
+                        str(err),
+                        code="SMOKE_ERROR",
+                        context={"page": result.page},
+                    )
+                )
             pytest.fail(f"{result.page} 执行失败: {result.errors} | soft={result.soft_fails}")
 
         # 你也可以选择：soft-fail 计入 pytest 警告（不失败）
         if result.soft_fails:
             for sf in result.soft_fails:
-                report_ctx.add_soft_fail(sf)
+                report_ctx.add_step("soft_fail", {"message": sf})
             logger.warning(f"{result.page} soft-fail: {result.soft_fails}")
 
         try:
-            table = self.page.locator(".vxe-table, .el-table, table").first
-            if table.count() > 0 and table.is_visible():
-                meta = self._table_utils().get_column_meta(table)
-                report_ctx.add_fields("table", meta.headers)
+            columns = [col.title for col in self._table_utils().get_columns()]
+            if columns:
+                report_ctx.add_table_snapshot(columns, [])
         except Exception:
             pass

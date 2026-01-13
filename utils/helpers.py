@@ -1,5 +1,13 @@
 """
-通用助手函数
+模块职责:
+- 提供通用辅助函数与统一异常模型。
+
+典型使用方式:
+    from utils.helpers import UIAutomationError
+    raise UIAutomationError(\"操作失败\", code=\"ACTION_FAILED\")
+
+常见失败原因与排查:
+- 诊断字段缺失: 检查调用方是否填写 context 与 url。
 """
 import os
 import random
@@ -17,6 +25,42 @@ from typing import Any, Dict, List, Optional, Union, Callable
 from urllib.parse import urlparse, urljoin
 
 from utils.logger import get_logger
+
+
+class UIAutomationError(Exception):
+    """统一的 UI 自动化异常基类（包含诊断上下文）。"""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        code: str = "UI_AUTOMATION_ERROR",
+        context: Optional[Dict[str, Any]] = None,
+        url: Optional[str] = None,
+        screenshot_path: Optional[str] = None,
+    ) -> None:
+        super().__init__(message)
+        self.message = message
+        self.code = code
+        self.context = context or {}
+        self.url = url
+        self.screenshot_path = screenshot_path
+
+
+class ElementNotFoundError(UIAutomationError):
+    """元素未找到异常（定位失败）。"""
+
+
+class WaitTimeoutError(UIAutomationError):
+    """等待超时异常（条件未满足）。"""
+
+
+class ActionFailedError(UIAutomationError):
+    """动作执行失败异常（点击/输入/提交失败）。"""
+
+
+class AssertionFailedError(UIAutomationError):
+    """断言失败异常（表格/表单断言）。"""
 
 logger = get_logger("helpers")
 

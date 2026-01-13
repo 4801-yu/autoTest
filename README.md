@@ -74,21 +74,17 @@ project/
 │   │   ├── browser_manager.py
 │   │   └── driver_helper.py
 │   │
-│   ├── element/                    # 元素定位与操作
-│   │   ├── element_finder.py
-│   │   ├── element_actions.py
-│   │   └── wait_strategies.py
+│   ├── element/                    # 元素定位中心
+│   │   └── element_finder.py
 │   │
 │   ├── ui/                         # UI 通用组件能力
-│   │   ├── form_handler.py
+│   │   ├── waiter.py
+│   │   ├── capability_probe.py
+│   │   ├── notification.py
+│   │   ├── dialog_utils.py
 │   │   ├── form_utils.py
 │   │   ├── table_utils.py
-│   │   └── dialog_utils.py
 │   │   ├── query_panel.py
-│   │   ├── table.py
-│   │   ├── dialog.py
-│   │   ├── notification.py
-│   │   ├── form_controls/
 │   │   └── asserts/
 │   │
 │   ├── introspect/                 # UI 自发现层（新增）
@@ -164,3 +160,41 @@ project/
 ├── .env.example
 ├── README.md
 └── .gitignore
+
+## 新工具入口示例
+
+```python
+from utils.element.element_finder import ElementFinder
+from utils.ui.capability_probe import CapabilityProbe
+from utils.ui.waiter import Waiter
+from utils.ui.form_utils import FormUtils
+from utils.ui.dialog_utils import DialogUtils
+from utils.ui.notification import Notification
+from utils.ui.table_utils import TableUtils
+from utils.ui.query_panel import QueryPanel
+
+probe = CapabilityProbe(page)
+finder = ElementFinder(page, probe, report=report_ctx)
+waiter = Waiter(page, finder, probe, report=report_ctx)
+notification = Notification(page, finder, waiter, report=report_ctx)
+form = FormUtils(page, finder, waiter, probe, report=report_ctx)
+dialog = DialogUtils(page, finder, waiter, form, probe, notification, report=report_ctx)
+table = TableUtils(page, finder, waiter, probe, report=report_ctx)
+query = QueryPanel(page, finder, waiter, form, probe, report=report_ctx)
+
+waiter.page_ready()
+query.set("名称", "示例")
+query.submit()
+rows = table.get_rows()
+```
+
+## 已移除的冗余模块
+
+- utils/element/element_actions.py
+- utils/element/wait_strategies.py
+- utils/ui/form_handler.py
+- utils/ui/form_controls/
+- utils/ui/dialog.py
+- utils/ui/message_box.py
+- utils/ui/table.py
+- utils/ui/query_check.py

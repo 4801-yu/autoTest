@@ -1,98 +1,32 @@
 from __future__ import annotations
 
-from typing import Any, Dict, Optional
+from typing import Any, Dict
 
-from utils.data.factory import DataFactory
-from utils.data.mapping_loader import get_unique_fields_for_page
 from utils.logger import get_logger
-from utils.ui.message_box import MessageBox
 
 logger = get_logger("DeleteFlow")
 
 
 class DeleteFlow:
-    def __init__(self, page, finder, actions, base_test):
-        self.page = page
-        self.finder = finder
-        self.actions = actions
+    def __init__(self, base_test):
         self.base_test = base_test
-        self.data_factory = DataFactory()
-        self.mbox = MessageBox(page)
 
-    def _pick_page_key(self, case_data: Dict[str, Any]) -> str:
-        return case_data.get("page_key") or case_data.get("query_path") or case_data.get("full_menu", "")
+    def run(self, criteria: Dict[str, Any]) -> Dict[str, Any]:
+        row_index = self.base_test._table_utils().find_row(criteria)
+        if row_index is None:
+            return {"status": "failed", "message": f"未找到待删除行: {criteria}"}
 
-    def _create_row(self, case_data: Dict[str, Any]) -> Dict[str, str]:
-        unique_fields = case_data.get("unique_fields") or get_unique_fields_for_page(self._pick_page_key(case_data))
-        form_data = self.data_factory.build_data(unique_fields, case_data.get("form") or {})
+        self.base_test._table_utils().click_row(row_index)
+        delete_btn = self.base_test._find_button(["删除", "移除"])
+        if delete_btn:
+            delete_btn.click()
 
-        create_btn = self.base_test._find_button([case_data.get("create_button_text", "新增")])
-        assert create_btn is not None, "未找到新增按钮"
-        create_btn.click()
+        self.base_test.waiter.dialog_ready(timeout_ms=8000)
+        dialog = self.base_test._dialog_utils().current_root()
+        if dialog:
+            self.base_test._dialog_utils().confirm(root=dialog)
 
-        dialog = self.base_test._dialog_utils().get_current_dialog()
-        assert dialog is not None, "未找到新增弹窗"
-        filled = self.base_test._form_handler().fill_form(form_data, container=dialog)
-        if len(filled) < case_data.get("min_fill", 1):
-            extra = self.base_test._form_handler().fill_form_smart(container=dialog)
-            for k, v in extra.items():
-                filled.setdefault(k, v)
-        assert filled, "表单填充失败：未填入任何字段"
-
-        ok, msg = self.base_test._submit_dialog()
-        assert ok, msg
-
-        self.base_test.wait_for_loading(timeout=12000)
-        self.base_test._table_utils().wait_for_table_load(timeout=12000)
-
-        criteria = self.data_factory.pick_criteria(filled)
-        assert self.base_test._table_utils().find_row_by_data(criteria) is not None, f"新增后未找到行: {criteria}"
-        return criteria
-
-    def _batch_delete_by_criteria(self, criteria: Dict[str, str]) -> None:
-        row_index = self.base_test._table_utils().find_row_by_data(criteria)
-        assert row_index is not None, f"删除前未找到行: {criteria}"
-        ok = self.base_test._table_utils().select_row(row_index)
-        assert ok, "勾选删除行失败"
-
-        delete_btn = self.base_test._find_button(["批量删除", "删除选中", "Delete Selected", "Batch Delete"])
-        assert delete_btn is not None, "未找到批量删除按钮"
-        delete_btn.click()
-
-        try:
-            self.mbox.wait_visible(timeout=8000)
-            self.mbox.click_confirm()
-        except Exception:
-            pass
-
-        self.base_test.wait_for_loading(timeout=12000)
-        self.base_test._table_utils().wait_for_table_load(timeout=12000)
-        assert self.base_test._table_utils().find_row_by_data(criteria) is None, \
-            f"删除后仍存在行: {criteria}"
-
-    def run(self, case_data: Dict[str, Any]) -> Dict[str, Any]:
-        result = self.base_test._crud_result("delete", "fail", "init", {"case": case_data})
-        created_criteria: Optional[Dict[str, str]] = None
-        error: Optional[Exception] = None
-
-        try:
-            created_criteria = self._create_row(case_data)
-            self._batch_delete_by_criteria(created_criteria)
-
-            result = self.base_test._crud_result("delete", "success", "删除成功", {"criteria": created_criteria})
-            return result
-
-        except Exception as exc:
-            error = exc
-            result = self.base_test._crud_result("delete", "fail", str(exc), {"criteria": created_criteria})
-            raise
-
-        finally:
-            if created_criteria:
-                try:
-                    if self.base_test._table_utils().find_row_by_data(created_criteria) is not None:
-                        self._batch_delete_by_criteria(created_criteria)
-                except Exception as cleanup_exc:
-                    logger.error(f"删除用例清理失败: {cleanup_exc}")
-                    if error is None:
-                        raise
+        self.base_test.waiter.table_ready(timeout_ms=12000)
+        if self.base_test._table_utils().find_row(criteria) is not None:
+            return {"status": "failed", "message": "删除后仍存在"}
+        return {"status": "success", "message": "删除成功"}

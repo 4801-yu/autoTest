@@ -1,14 +1,25 @@
+\"\"\"
+模块职责:
+- 作为测试过程总线，统一记录步骤、表单/表格/弹窗/通知/错误等信息。
+
+典型使用方式:
+    ctx = get_report_context(request.node)
+    ctx.add_step(\"login\", {\"user\": \"admin\"})
+
+常见失败原因与排查:
+- 报告缺失: 检查调用方是否传入 ReportContext 实例并调用 add_* 方法。
+\"\"\"
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 import html
 import json
 
 from config.settings import settings
-from utils.helpers import write_json
+from utils.helpers import UIAutomationError, write_json
 from utils.paths import sanitize_filename
 
 
@@ -22,6 +33,8 @@ def _format_json(data: Any) -> str:
 
 @dataclass
 class ReportContext:
+    """测试报告上下文：统一记录测试过程信息。"""
+
     work_id: str
     test_id: str
     nodeid: str
@@ -32,9 +45,12 @@ class ReportContext:
     actions: List[str] = field(default_factory=list)
     capabilities: Dict[str, bool] = field(default_factory=dict)
     generated_data: Dict[str, Any] = field(default_factory=dict)
-    fields: Dict[str, List[str]] = field(default_factory=lambda: {"form": [], "table": [], "query": []})
-    soft_fails: List[str] = field(default_factory=list)
-    errors: List[str] = field(default_factory=list)
+    steps: List[Dict[str, Any]] = field(default_factory=list)
+    fields: List[Dict[str, Any]] = field(default_factory=list)
+    tables: List[Dict[str, Any]] = field(default_factory=list)
+    dialogs: List[Dict[str, Any]] = field(default_factory=list)
+    notifications: List[Dict[str, Any]] = field(default_factory=list)
+    errors: List[Dict[str, Any]] = field(default_factory=list)
     artifacts_dir: Path = field(default_factory=Path)
     artifacts: List[str] = field(default_factory=list)
     started_at: str = field(default_factory=_now_ts)
@@ -67,24 +83,47 @@ class ReportContext:
             return
         self.generated_data.update(data)
 
-    def add_fields(self, category: str, values: List[str]) -> None:
-        if not values:
-            return
-        if category not in self.fields:
-            self.fields[category] = []
-        existing = set(self.fields[category])
-        for value in values:
-            if value and value not in existing:
-                self.fields[category].append(value)
-                existing.add(value)
+    def add_step(self, name: str, data: Dict[str, Any]) -> None:
+        self.steps.append({"name": name, "data": data, "ts": _now_ts()})
 
-    def add_soft_fail(self, message: str) -> None:
-        if message:
-            self.soft_fails.append(message)
+    def add_field_action(self, action: str, label: str, value: Any, control_type: str, result: str) -> None:
+        self.fields.append(
+            {
+                "action": action,
+                "label": label,
+                "value": value,
+                "control_type": control_type,
+                "result": result,
+                "ts": _now_ts(),
+            }
+        )
 
-    def add_error(self, message: str) -> None:
-        if message:
-            self.errors.append(message)
+    def add_table_snapshot(self, columns: List[str], rows_preview: List[Dict[str, Any]]) -> None:
+        self.tables.append(
+            {
+                "columns": columns,
+                "rows_preview": rows_preview,
+                "ts": _now_ts(),
+            }
+        )
+
+    def add_dialog_action(self, title: str, action: str, detail: Dict[str, Any]) -> None:
+        self.dialogs.append({"title": title, "action": action, "detail": detail, "ts": _now_ts()})
+
+    def add_notification(self, title: str, message: str, level: str) -> None:
+        self.notifications.append({"title": title, "message": message, "level": level, "ts": _now_ts()})
+
+    def add_error(self, error: UIAutomationError) -> None:
+        self.errors.append(
+            {
+                "message": error.message,
+                "code": error.code,
+                "context": error.context,
+                "url": error.url,
+                "screenshot_path": error.screenshot_path,
+                "ts": _now_ts(),
+            }
+        )
 
     def add_artifact(self, path: Path) -> None:
         try:
@@ -109,8 +148,11 @@ class ReportContext:
             "actions": self.actions,
             "capabilities": self.capabilities,
             "generated_data": self.generated_data,
+            "steps": self.steps,
             "fields": self.fields,
-            "soft_fails": self.soft_fails,
+            "tables": self.tables,
+            "dialogs": self.dialogs,
+            "notifications": self.notifications,
             "errors": self.errors,
             "artifacts_dir": str(self.artifacts_dir),
             "artifacts": self.artifacts,
@@ -131,18 +173,12 @@ class ReportContext:
         return ", ".join(keys)
 
     def summarize_fields(self) -> str:
-        return ", ".join(
-            [
-                f"form={len(self.fields.get('form', []))}",
-                f"table={len(self.fields.get('table', []))}",
-                f"query={len(self.fields.get('query', []))}",
-            ]
-        )
+        return f"fields={len(self.fields)}"
 
     def summary_artifacts(self) -> str:
         return ", ".join(self.artifacts)
 
-    def to_user_properties(self) -> List[tuple[str, str]]:
+    def to_user_properties(self) -> List[Tuple[str, str]]:
         return [
             ("DISPLAY_NAME", self.display_name),
             ("PATH", self.menu_path),
@@ -166,12 +202,14 @@ class ReportContext:
         parts = [
             self._details_block("Metadata", _format_json(metadata)),
             self._details_block("Generated Data", _format_json(self.generated_data)),
-            self._details_block("Page Fields", _format_json(self.fields)),
+            self._details_block("Steps", _format_json(self.steps)),
+            self._details_block("Fields", _format_json(self.fields)),
+            self._details_block("Tables", _format_json(self.tables)),
+            self._details_block("Dialogs", _format_json(self.dialogs)),
+            self._details_block("Notifications", _format_json(self.notifications)),
             self._details_block("Capability Probe", _format_json(self.capabilities)),
         ]
 
-        if self.soft_fails:
-            parts.append(self._details_block("Soft Fails", _format_json(self.soft_fails)))
         if self.errors:
             parts.append(self._details_block("Errors", _format_json(self.errors)))
         if self.artifacts:

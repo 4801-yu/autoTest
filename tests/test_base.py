@@ -20,8 +20,7 @@ from config.settings import settings
 from config.test_config import test_config
 from utils.logger import get_logger
 from utils.helpers import write_json
-from utils.ui import FormHandler, DialogUtils, TableUtils
-from utils.ui.waiter import Waiter
+from utils.ui import FormUtils, DialogUtils, TableUtils, Notification, QueryPanel, Waiter
 
 logger = get_logger("TestBase")
 
@@ -32,7 +31,12 @@ class BaseTest:
     # pytest fixture 注入
     page: Page
     finder: Any  # ElementFinder
-    actions: Any  # ElementActions
+    waiter: Waiter
+    form: FormUtils
+    dialog: DialogUtils
+    table: TableUtils
+    query_panel: QueryPanel
+    notification: Notification
     login_page: Any
 
     LOGIN_REQUIRED = False
@@ -133,7 +137,7 @@ class BaseTest:
     def wait_for_loading(self, timeout: int = None):
         """等待页面 loading 消失"""
         timeout = timeout or test_config.TEST_CONFIG.get("wait_timeout", 5000)
-        Waiter(self.page).wait_for_page_loading(timeout=timeout)
+        self.waiter.loading_gone(timeout_ms=timeout)
 
     def wait_for_ready_anchor(self, timeout_ms: int = 10000):
         """等待页面关键锚点出现（表格/按钮等）"""
@@ -153,14 +157,14 @@ class BaseTest:
 
     def assert_element_text(self, selector: str, expected_text: str, message: str = None):
         """断言元素文本完全匹配"""
-        actual_text = self.finder.get_text(selector)
+        actual_text = self.finder.find(selector).inner_text()
         if actual_text != expected_text:
             error_msg = message or f"元素 {selector} 文本不匹配: 期望 '{expected_text}', 实际 '{actual_text}'"
             pytest.fail(error_msg)
 
     def assert_element_contains_text(self, selector: str, expected_text: str, message: str = None):
         """断言元素包含文本"""
-        actual_text = self.finder.get_text(selector)
+        actual_text = self.finder.find(selector).inner_text()
         if expected_text not in actual_text:
             error_msg = message or f"元素 {selector} 不包含文本 '{expected_text}', 实际 '{actual_text}'"
             pytest.fail(error_msg)
@@ -308,19 +312,19 @@ class BaseTest:
 
     # ---------------- UI Utils ----------------
     def _dialog_utils(self) -> DialogUtils:
-        return DialogUtils(self.page, self.finder)
+        return self.dialog
 
     def _table_utils(self) -> TableUtils:
-        return TableUtils(self.page, self.finder)
+        return self.table
 
-    def _form_handler(self) -> FormHandler:
-        return FormHandler(self.page, self.finder)
+    def _form_utils(self) -> FormUtils:
+        return self.form
 
     # ---------------- 通用查找/提交 ----------------
     def _find_button(self, button_texts: List[str], in_dialog: bool = False) -> Optional[Locator]:
         """查找按钮（页面/弹窗）"""
         if in_dialog:
-            dialog = self._dialog_utils().get_current_dialog()
+            dialog = self._dialog_utils().current_root()
             container: Any = dialog if dialog is not None else self.page
         else:
             container = self.page
@@ -361,20 +365,13 @@ class BaseTest:
     def _check_error_notification(self) -> Optional[str]:
         """检查错误提示"""
         try:
-            error_selectors = [".el-notification--error", ".el-message--error", ".el-form-item__error"]
-            for selector in error_selectors:
-                for element in self.page.locator(selector).all():
-                    if element.is_visible():
-                        text = element.inner_text().strip()
-                        if text:
-                            return text
-            return None
+            return self.notification.wait_error(timeout_ms=1500)
         except Exception:
             return None
 
     def _has_table_data(self) -> bool:
         """检查表格是否有数据"""
-        if self._table_utils().get_table_data():
+        if self._table_utils().get_rows():
             return True
 
         row_selectors = [
@@ -401,7 +398,7 @@ class BaseTest:
                 return btn
 
         try:
-            dialog = dialog or self._dialog_utils().get_current_dialog()
+            dialog = dialog or self._dialog_utils().current_root()
             if dialog is not None:
                 primary_btns = dialog.locator(".el-button--primary, .ant-btn-primary").all()
                 for btn in primary_btns:
@@ -417,7 +414,7 @@ class BaseTest:
     def _submit_dialog(self) -> Tuple[bool, str]:
         """提交弹窗表单"""
         try:
-            dialog = self._dialog_utils().get_current_dialog()
+            dialog = self._dialog_utils().current_root()
             submit_btn = self._find_submit_button(dialog=dialog)
             if not submit_btn:
                 return False, "未找到提交按钮"

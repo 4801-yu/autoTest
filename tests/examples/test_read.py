@@ -3,6 +3,7 @@
 """
 import pytest
 
+from config.test_config import test_config
 from tests.test_base import BaseTest
 from utils.logger import get_logger
 
@@ -12,42 +13,33 @@ logger = get_logger("TestRead")
 class TestRead(BaseTest):
     """查询操作编排"""
 
+    def test_read_product(self):
+        self.skip_if_disabled("read")
+
+        result = self.run_read(("基础数据", "基础资料", "物料列表"))
+        logger.info(f"查询结果: {result}")
+        assert result["status"] in {"success", "skip"}
+
     def run_read(self, menu_path, search_conditions=None):
         if not self.navigate_to(menu_path):
             pytest.skip(f"导航失败: {' > '.join(menu_path)}")
 
         if search_conditions:
-            search_container = None
-            for selector in [".search-container", ".query-container", ".filter-container", ".el-form--inline"]:
-                container = self.page.locator(selector).first
-                if container.count() > 0 and container.is_visible():
-                    search_container = container
-                    break
+            search_container = self.query_panel.root()
+            for label, value in search_conditions.items():
+                self._form_utils().fill(search_container, label, value, strict=False)
 
-            if search_container:
-                self._form_handler().fill_form(search_conditions, container=search_container)
-            else:
-                logger.warning("未找到查询表单，跳过条件填充")
-
-        query_btn = self._find_button(["查询", "搜索", "Search"])
+        query_btn = self._find_button(["查询", "搜索", "检索", "Search", "Query"])
         if query_btn:
             query_btn.click()
-            self.page.wait_for_timeout(800)
 
-        table_data = self._table_utils().get_table_data()
-        status = "success"
-        message = "查询成功，表格中有数据" if table_data else "查询成功，但表格中无数据"
+        self.page.wait_for_timeout(500)
+        table_data = self._table_utils().get_rows()
+
         result = self._crud_result(
             "read",
-            status,
-            message,
-            {"table_data_count": len(table_data), "sample_data": table_data[:3]},
+            "success",
+            "查询完成",
+            {"table_rows": len(table_data)},
         )
-        self._save_crud_result(result, "crud_read_result.json")
         return result
-
-    def test_read_product(self):
-        self.skip_if_disabled("read")
-
-        result = self.run_read(("系统管理", "产品管理"))
-        assert result["status"] in {"success", "skip"}

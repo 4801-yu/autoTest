@@ -1,103 +1,120 @@
+"""
+模块职责:
+- 查询面板语义中心：定位查询区域、展开折叠、填充并提交查询。
+
+典型使用方式:
+    panel = QueryPanel(page, finder, waiter, form, probe)
+    panel.set("名称", "示例")
+    panel.submit()
+
+常见失败原因与排查:
+- 查询区域定位失败: 检查页面结构或 CapabilityProbe.locate_query_panel_root。
+"""
 from __future__ import annotations
 
 from typing import Any, List, Optional
+
 from playwright.sync_api import Page, Locator
+
+from utils.logger import get_logger
+from utils.reports.report_context import ReportContext
+from utils.element.element_finder import ElementFinder
+from utils.ui.capability_probe import CapabilityProbe
+from utils.ui.form_utils import FormUtils
+from utils.ui.waiter import Waiter
+
+logger = get_logger("QueryPanel")
 
 
 class QueryPanel:
-    """
-    列表页查询按钮文本是“查询/重置/展开”，查询区域是 form.el-form...form-create，每个字段结构 el-form-item + label.fc-form-title + 控件
-    """
-    def __init__(self, page: Page, root: Optional[Locator] = None):
+    """查询面板语义中心。"""
+
+    def __init__(
+        self,
+        page: Page,
+        finder: ElementFinder,
+        waiter: Waiter,
+        form: FormUtils,
+        probe: CapabilityProbe,
+        report: Optional[ReportContext] = None,
+    ) -> None:
+        """
+        初始化查询面板工具。
+
+        Args:
+            page: Playwright 页面对象。
+            finder: 定位中心。
+            waiter: 等待中心。
+            form: 表单工具。
+            probe: 能力探测器。
+            report: 报告上下文。
+        """
         self.page = page
-        self._root = root
+        self.finder = finder
+        self.waiter = waiter
+        self.form = form
+        self.probe = probe
+        self.report = report
 
     def root(self) -> Locator:
-        if self._root is not None:
-            return self._root
-        # 尽量宽松：页面上第一个 form-create 视为查询面板
-        return self.page.locator("form.form-create, form.el-form").first
+        """获取查询面板根节点。"""
+        return self.probe.locate_query_panel_root()
 
-    def _form_item_by_label(self, label: str) -> Locator:
-        r = self.root()
-        # 你的 label 是 span.fc-form-title（列表页），也兼容 el-form-item__label（弹窗）
-        return r.locator("div.el-form-item").filter(
-            has=r.locator(f":is(span.fc-form-title, label.el-form-item__label):has-text('{label}')")
-        ).first
+    def ensure_expanded(self) -> None:
+        """确保查询面板展开。"""
+        panel = self.root()
+        toggle = panel.locator(".expand, .el-collapse-item__header").first
+        if toggle.count() and "展开" in toggle.inner_text():
+            toggle.click()
 
-    def _normalize_label(self, text: str) -> str:
-        return (text or "").strip().rstrip(":：*")
+    def set(self, label: str, value: Any) -> Any:
+        """
+        设置查询字段值。
 
-    def get_query_fields(self) -> List[str]:
-        labels: List[str] = []
-        root = self.root()
-        label_nodes = root.locator("span.fc-form-title, label.el-form-item__label").all()
-        for node in label_nodes:
-            try:
-                if not node.is_visible():
-                    continue
-                text = self._normalize_label(node.inner_text())
-                if text:
-                    labels.append(text)
-            except Exception:
-                continue
-        return labels
+        Args:
+            label: 字段标签。
+            value: 输入值。
 
-    def get_field_content(self, label: str) -> Optional[Locator]:
-        item = self._form_item_by_label(label)
-        if item.count() == 0:
-            return None
-        content = item.locator(".el-form-item__content").first
-        if content.count() == 0:
-            return None
-        return content
+        Returns:
+            实际填充值。
+        """
+        panel = self.root()
+        actual = self.form.fill(panel, label, value, strict=False)
+        if self.report:
+            self.report.add_step("query_set", {"label": label, "value": actual})
+        return actual
 
-    def ensure_expanded(self) -> bool:
-        btn = self.page.locator(
-            "xpath=//button[.//span[normalize-space()='展开' or normalize-space()='收起' or normalize-space()='展开/收起'] "
-            "or normalize-space()='展开' or normalize-space()='收起' or normalize-space()='展开/收起']"
-        )
-        if btn.count() == 0:
-            return False
+    def submit(self, button_text: str = "查询") -> None:
+        """
+        点击查询按钮。
 
-        for i in range(min(btn.count(), 5)):
-            candidate = btn.nth(i)
-            if not candidate.is_visible():
-                continue
-            text = (candidate.inner_text() or "").strip()
-            if text in {"展开", "展开/收起"} or ("展开" in text and "收起" not in text):
-                candidate.click()
-                self.page.wait_for_timeout(200)
-                return True
-            if "收起" in text:
-                return False
-        return False
+        Args:
+            button_text: 按钮文本。
+        """
+        panel = self.root()
+        button = self.finder.button(button_text, root=panel)
+        button.click()
+        if self.report:
+            self.report.add_step("query_submit", {"button": button_text})
 
-    def set_field(self, label: str, value: Any) -> None:
-        item = self._form_item_by_label(label)
-        assert item.count() > 0, f"查询面板未找到字段：{label}"
-        content = item.locator(".el-form-item__content").first
+    def reset(self, button_text: str = "重置") -> None:
+        """点击重置按钮。"""
+        panel = self.root()
+        button = self.finder.button(button_text, root=panel)
+        button.click()
+        if self.report:
+            self.report.add_step("query_reset", {"button": button_text})
 
-        if content.locator(".el-select").count() > 0:
-            content.locator(".el-select__wrapper").first.click()
-            search = self.page.locator("input.el-select__input").last
-            search.fill(str(value))
-            search.press("Enter")
-            return
+    def get_query_titles(self) -> List[str]:
+        """
+        获取查询字段标签列表。
 
-        inp = content.locator("input.el-input__inner").first
-        assert inp.count() > 0, f"查询字段 {label} 未找到 input/select"
-        inp.click()
-        inp.fill(str(value))
+        Returns:
+            字段标签列表。
+        """
+        panel = self.root()
+        fields = self.form.extract_fields(panel)
+        return [field.label for field in fields]
 
-    def submit(self) -> None:
-        # 按钮文本：查询
-        self.page.locator("button.el-button:has-text('查询')").first.click()
 
-    def reset(self) -> None:
-        self.page.locator("button.el-button:has-text('重置')").first.click()
-
-    def expand(self) -> None:
-        btn = self.page.locator("button.el-button:has-text('展开')")
-        if btn.count() > 0:
-            btn.first.click()
+__all__ = ["QueryPanel"]
