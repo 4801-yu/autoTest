@@ -1,12 +1,71 @@
-"""CRUD 冒烟测试骨架。"""
+from __future__ import annotations
 
 import pytest
 
 from tests.test_base import BaseTest
+from config.settings import settings
+from flows.smoke_flow import SmokeFlow, SmokePageResult
+from utils.data.permission_loader import PageSpec, PermissionLoader
+from utils.helpers import write_json
+from utils.paths import sanitize_filename
+from utils.logger import get_logger
+
+logger = get_logger("SmokeMainPaths")
+
+
+def _ids(spec: PageSpec) -> str:
+    return "  ".join(spec.menu_path)
+
+
+def _load_specs() -> list[PageSpec]:
+    loader = PermissionLoader()
+    return loader.collect_page_specs()
 
 
 class TestSmokeCrud(BaseTest):
-    """CRUD 冒烟测试。"""
+    """
+    全站健康检查（快速反馈）：
+    - permission-tree 全页面
+    - CRUDQ 正常流（按权限声明；UI 找不到入口记 soft-fail，不中断全局）
+    """
+    LOGIN_REQUIRED = False
 
-    def test_smoke_crud(self):
-        pytest.skip("TODO: 等待 DOM 接入")
+    @pytest.mark.parametrize("spec", _load_specs(), ids=_ids)
+    def test_smoke_page(self, spec: PageSpec, report_ctx):
+        display_name = " > ".join(spec.menu_path)
+        report_ctx.set_display_name(display_name)
+        report_ctx.set_paths(display_name, spec.query_path)
+        report_ctx.set_actions(spec.actions)
+
+        flow = SmokeFlow(self)
+        result: SmokePageResult = flow.run_page(spec, soft_fail=True)
+        report_ctx.set_capabilities(result.capabilities)
+        report_ctx.add_data(result.generated_data)
+        report_ctx.add_fields("form", result.fields.get("form", []))
+
+        # 落盘（便于排查）
+        out_dir = settings.RESULTS_DIR / "smoke"
+        out_dir.mkdir(parents=True, exist_ok=True)
+        safe_name = sanitize_filename(spec.full_menu or spec.menu_path[-1])
+        file = out_dir / f"{safe_name}_smoke.json"
+        write_json(file, result.__dict__)
+
+        # 规则：硬错误直接 fail；soft-fail 只记录不 fail
+        if result.errors:
+            for err in result.errors:
+                report_ctx.add_error(err)
+            pytest.fail(f"{result.page} 执行失败: {result.errors} | soft={result.soft_fails}")
+
+        # 你也可以选择：soft-fail 计入 pytest 警告（不失败）
+        if result.soft_fails:
+            for sf in result.soft_fails:
+                report_ctx.add_soft_fail(sf)
+            logger.warning(f"{result.page} soft-fail: {result.soft_fails}")
+
+        try:
+            table = self.page.locator(".vxe-table, .el-table, table").first
+            if table.count() > 0 and table.is_visible():
+                meta = self._table_utils().get_column_meta(table)
+                report_ctx.add_fields("table", meta.headers)
+        except Exception:
+            pass

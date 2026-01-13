@@ -141,6 +141,10 @@ class BaseTest:
         self.page.wait_for_selector(self._READY_ANCHOR_SELECTOR, timeout=timeout_ms)
 
     # ---------------- 断言 ----------------
+    def check_error_notification(self) -> Optional[str]:
+        """检查错误提示（对外统一入口）。"""
+        return self._check_error_notification()
+
     def assert_element_visible(self, selector: str, message: str = None):
         """断言元素可见"""
         if not self.finder.exists(selector):

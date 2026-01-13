@@ -21,7 +21,7 @@ class SmokePageResult:
     query_path: Optional[str]
     declared_actions: List[str]
     display_name: str
-    capabilities: Dict[str, bool]
+    capabilities: Dict[str, bool]       # UI 探测到的能力开关。
     generated_data: Dict[str, Any]
     fields: Dict[str, List[str]]
     executed: List[str]
@@ -35,7 +35,7 @@ class SmokeFlow:
       - navigate_to(menu_path, query_path)
       - wait_for_ready_anchor / wait_for_loading
       - _dialog_utils / _form_handler / _table_utils
-      - _submit_dialog / _check_error_notification
+      - _submit_dialog / check_error_notification
     """
 
     def __init__(self, base_test):
@@ -113,6 +113,7 @@ class SmokeFlow:
         errors: List[str] = []
         generated_data: Dict[str, Any] = {}
         fields: Dict[str, List[str]] = {"form": [], "table": [], "query": []}
+        capabilities: Dict[str, bool] = {}
 
         page_name = " > ".join(spec.menu_path)
         probe = CapabilityProbe(self.t.page)
@@ -120,18 +121,24 @@ class SmokeFlow:
 
         # 1) 导航
         ok = self.t.navigate_to(spec.menu_path, query_path=spec.query_path)
-        # Todo 错误处理
-        self.t._check_error_notification()
+        error_msg = self.t.check_error_notification()
         if not ok:
+            errors.append("导航失败")
+        if error_msg:
+            errors.append(f"页面查询报错: {error_msg}")
+        if not ok or error_msg:
             return SmokePageResult(
                 page=page_name,
                 menu_path=list(spec.menu_path),
                 query_path=spec.query_path,
                 declared_actions=spec.actions,
                 display_name=page_name,
+                capabilities=capabilities,
+                generated_data=generated_data,
+                fields=fields,
                 executed=executed,
                 soft_fails=soft_fails,
-                errors=["导航失败"],
+                errors=errors,
             )
 
         self.t.wait_for_ready_anchor(timeout_ms=12000)
