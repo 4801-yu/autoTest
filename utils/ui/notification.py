@@ -1,60 +1,150 @@
+"""
+模块职责:
+    Notification 负责统一成功/失败提示与后端错误提取。
+
+典型使用方式:
+    notification = Notification(page, finder, waiter)
+    notification.wait_success()
+
+常见失败原因与排查:
+    - UI 未显示 notification 或被快速关闭
+    - 提示框 DOM 结构与预期不一致
+"""
 from __future__ import annotations
 
-from dataclasses import dataclass
 from typing import Optional
-from playwright.sync_api import Page, Locator
+
+from playwright.sync_api import Page
+
+from utils.helpers import ActionFailedError
+from utils.logger import get_logger
+from utils.reports.report_context import ReportContext
+from utils.element.element_finder import ElementFinder
+from utils.ui.waiter import Waiter
+
+logger = get_logger("Notification")
 
 
-@dataclass
 class Notification:
-    kind: str  # "success" | "error" | "info" | "warning" | "unknown"
-    title: str
-    message: str
-
-
-class NotificationAsserts:
     """
-    el-notification 错误/成功提取与断言
-    Element Plus notification:
-    <div class="el-notification ... el-notification--error">
-      <h2 class="el-notification__title"></h2>
-      <div class="el-notification__content"><p>5已存在</p></div>
-    </div>
+    通知语义中心。
     """
-    def __init__(self, page: Page):
+
+    def __init__(
+        self,
+        page: Page,
+        finder: ElementFinder,
+        waiter: Waiter,
+        report: Optional[ReportContext] = None,
+    ) -> None:
+        """
+        初始化 Notification。
+
+        Args:
+            page: Playwright Page 实例。
+            finder: ElementFinder。
+            waiter: Waiter。
+            report: ReportContext。
+        """
         self.page = page
+        self.finder = finder
+        self.waiter = waiter
+        self.report = report
 
-    def _root(self) -> Locator:
-        return self.page.locator("div.el-notification[role='alert']").last
+    def latest_title(self, timeout_ms: int = 3000) -> Optional[str]:
+        """
+        获取最新通知标题。
 
-    def read_latest(self, timeout: int = 5000) -> Optional[Notification]:
-        root = self._root()
+        Args:
+            timeout_ms: 超时时间。
+
+        Returns:
+            标题文本或 None。
+        """
+        self._wait_notification(timeout_ms)
+        locator = self.page.locator(
+            ".el-notification__title, .el-message__title, .ant-notification-notice-message"
+        )
+        if locator.count() == 0:
+            return None
+        title = locator.first.text_content() or ""
+        if self.report:
+            self.report.add_notification(title=title, message="", level="info")
+        return title.strip()
+
+    def latest_message(self, timeout_ms: int = 3000) -> Optional[str]:
+        """
+        获取最新通知内容。
+
+        Args:
+            timeout_ms: 超时时间。
+
+        Returns:
+            文本或 None。
+        """
+        self._wait_notification(timeout_ms)
+        locator = self.page.locator(
+            ".el-notification__content, .el-message__content, .ant-notification-notice-description"
+        )
+        if locator.count() == 0:
+            return None
+        message = locator.first.text_content() or ""
+        if self.report:
+            self.report.add_notification(title="", message=message, level="info")
+        return message.strip()
+
+    def wait_success(self, keyword: str = "成功", timeout_ms: int = 5000) -> None:
+        """
+        等待成功提示。
+
+        Args:
+            keyword: 成功关键字。
+            timeout_ms: 超时时间。
+
+        Raises:
+            ActionFailedError: 未出现成功提示。
+        """
+        def _has_success() -> bool:
+            message = self.latest_message(timeout_ms=1000) or ""
+            title = self.latest_title(timeout_ms=1000) or ""
+            return keyword in message or keyword in title
+
         try:
-            root.wait_for(state="visible", timeout=timeout)
+            self.waiter.until(_has_success, timeout_ms=timeout_ms, reason="等待成功通知")
+        except Exception as exc:
+            error = ActionFailedError(
+                f"未出现成功提示: {keyword}",
+                code="NOTIFICATION_MISSING",
+                context={"keyword": keyword},
+                url=self.page.url,
+            )
+            if self.report:
+                self.report.add_error(error)
+            raise error from exc
+
+    def wait_error(self, timeout_ms: int = 5000) -> Optional[str]:
+        """
+        等待错误提示并返回文案。
+
+        Args:
+            timeout_ms: 超时时间。
+
+        Returns:
+            错误文案或 None。
+        """
+        def _has_error() -> bool:
+            title = self.latest_title(timeout_ms=500) or ""
+            message = self.latest_message(timeout_ms=500) or ""
+            return "失败" in title or "错误" in title or "失败" in message or "错误" in message
+
+        try:
+            self.waiter.until(_has_error, timeout_ms=timeout_ms, reason="等待错误通知")
         except Exception:
             return None
+        return self.latest_message(timeout_ms=500)
 
-        cls = (root.get_attribute("class") or "")
-        kind = "unknown"
-        for k in ("success", "error", "warning", "info"):
-            if f"el-notification--{k}" in cls:
-                kind = k
-                break
-
-        title = (root.locator(".el-notification__title").first.text_content() or "").strip()
-        msg = (root.locator(".el-notification__content").first.text_content() or "").strip()
-        return Notification(kind=kind, title=title, message=msg)
-
-    def assert_error_contains(self, text: str, timeout: int = 5000) -> Notification:
-        n = self.read_latest(timeout=timeout)
-        assert n is not None, f"未出现 notification，期望包含错误：{text}"
-        assert n.kind == "error", f"notification 类型不为 error，实际：{n.kind}，内容：{n.title} {n.message}"
-        assert text in n.message, f"错误提示不包含期望文本：{text}，实际：{n.message}"
-        return n
-
-    def assert_any_contains(self, text: str, timeout: int = 5000) -> Notification:
-        n = self.read_latest(timeout=timeout)
-        assert n is not None, f"未出现 notification，期望包含：{text}"
-        content = (n.title + " " + n.message).strip()
-        assert text in content, f"notification 不包含期望文本：{text}，实际：{content}"
-        return n
+    def _wait_notification(self, timeout_ms: int) -> None:
+        """等待通知容器出现。"""
+        self.page.locator(
+            ".el-notification, .el-message, .ant-notification"
+        ).first.wait_for(timeout=timeout_ms)

@@ -101,8 +101,7 @@ $files = @(
 
   # utils - element
   "utils/element/element_finder.py",
-  "utils/element/element_actions.py",
-  "utils/element/wait_strategies.py",
+  "utils/element/__init__.py",
 
   # utils - data
   "utils/data/data_loader.py",
@@ -110,10 +109,13 @@ $files = @(
   "utils/data/data_validator.py",
 
   # utils - ui
-  "utils/ui/form_handler.py",
   "utils/ui/form_utils.py",
   "utils/ui/table_utils.py",
   "utils/ui/dialog_utils.py",
+  "utils/ui/waiter.py",
+  "utils/ui/capability_probe.py",
+  "utils/ui/notification.py",
+  "utils/ui/query_panel.py",
 
   # utils - api
   "utils/api/api_client.py",

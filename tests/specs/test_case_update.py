@@ -12,7 +12,7 @@ class TestCaseUpdate(BaseTest):
 
     def setup_method(self, method):
         super().setup_method(method)
-        self.flow = UpdateFlow(self.page, self.finder, self.actions, self)
+        self.flow = UpdateFlow(self)
 
     @pytest.mark.parametrize("case_data", load_cases("resources/cases/update"))
     def test_case_update(self, case_data):

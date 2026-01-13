@@ -10,8 +10,8 @@ from playwright.sync_api import Page, BrowserContext, Error as PlaywrightError
 from config.settings import settings
 from config.test_config import test_config
 from utils.browser.browser_manager import SyncBrowserManager
-from utils.element.element_finder import create_element_finder, ElementFinder
-from utils.element.element_actions import ElementActions
+from utils.element.element_finder import ElementFinder
+from utils.ui import CapabilityProbe, DialogUtils, FormUtils, Notification, QueryPanel, TableUtils, Waiter
 from tests.pages.login_page import LoginPage
 from utils.logger import get_logger
 from utils.paths import sanitize_filename
@@ -69,15 +69,57 @@ def page(browser_context) -> Page:
 
 
 @pytest.fixture(scope="function")
-def finder(page) -> ElementFinder:
-    """元素查找器夹具"""
-    return create_element_finder(page)
+def report_ctx(request):
+    """pytest-html 报告上下文"""
+    return get_report_context(request.node)
 
 
 @pytest.fixture(scope="function")
-def actions(page, finder) -> ElementActions:
-    """元素操作夹具"""
-    return ElementActions(page, finder)
+def probe(page) -> CapabilityProbe:
+    """能力探测夹具"""
+    return CapabilityProbe(page)
+
+
+@pytest.fixture(scope="function")
+def finder(page, probe, report_ctx) -> ElementFinder:
+    """元素查找器夹具"""
+    return ElementFinder(page, probe, report=report_ctx)
+
+
+@pytest.fixture(scope="function")
+def waiter(page, finder, probe, report_ctx) -> Waiter:
+    """等待器夹具"""
+    return Waiter(page, finder, probe, report=report_ctx)
+
+
+@pytest.fixture(scope="function")
+def form_utils(page, finder, waiter, probe, report_ctx) -> FormUtils:
+    """表单工具夹具"""
+    return FormUtils(page, finder, waiter, probe, report=report_ctx)
+
+
+@pytest.fixture(scope="function")
+def notification(page, finder, waiter, report_ctx) -> Notification:
+    """通知工具夹具"""
+    return Notification(page, finder, waiter, report=report_ctx)
+
+
+@pytest.fixture(scope="function")
+def dialog_utils(page, finder, waiter, form_utils, probe, notification, report_ctx) -> DialogUtils:
+    """弹窗工具夹具"""
+    return DialogUtils(page, finder, waiter, form_utils, probe, notification, report=report_ctx)
+
+
+@pytest.fixture(scope="function")
+def table_utils(page, finder, waiter, probe, report_ctx) -> TableUtils:
+    """表格工具夹具"""
+    return TableUtils(page, finder, waiter, probe, report=report_ctx)
+
+
+@pytest.fixture(scope="function")
+def query_panel(page, finder, waiter, form_utils, probe, report_ctx) -> QueryPanel:
+    """查询面板夹具"""
+    return QueryPanel(page, finder, waiter, form_utils, probe, report=report_ctx)
 
 
 @pytest.fixture(scope="function")
@@ -87,13 +129,31 @@ def login_page(page, finder) -> LoginPage:
 
 
 @pytest.fixture(scope="function", autouse=True)
-def inject_page_objects(request, page, finder, actions, login_page):
+def inject_page_objects(
+    request,
+    page,
+    finder,
+    waiter,
+    form_utils,
+    dialog_utils,
+    table_utils,
+    query_panel,
+    notification,
+    login_page,
+    report_ctx,
+):
     """为类测试注入页面对象"""
     if request.cls is not None:
         request.cls.page = page
         request.cls.finder = finder
-        request.cls.actions = actions
+        request.cls.waiter = waiter
+        request.cls.form_utils = form_utils
+        request.cls.dialog_utils = dialog_utils
+        request.cls.table_utils = table_utils
+        request.cls.query_panel = query_panel
+        request.cls.notification = notification
         request.cls.login_page = login_page
+        request.cls.report_ctx = report_ctx
     yield
 
 
@@ -156,10 +216,6 @@ def setup_test(request, page):
     logger.info(f"测试完成: {test_name}")
 
 
-@pytest.fixture(scope="function")
-def report_ctx(request):
-    """pytest-html 报告上下文"""
-    return get_report_context(request.node)
 
 
 def pytest_html_report_title(report):

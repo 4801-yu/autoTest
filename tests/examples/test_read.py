@@ -25,7 +25,8 @@ class TestRead(BaseTest):
                     break
 
             if search_container:
-                self._form_handler().fill_form(search_conditions, container=search_container)
+                for label, value in search_conditions.items():
+                    self.form_utils.fill(search_container, label, value, strict=False)
             else:
                 logger.warning("未找到查询表单，跳过条件填充")
 
@@ -34,7 +35,7 @@ class TestRead(BaseTest):
             query_btn.click()
             self.page.wait_for_timeout(800)
 
-        table_data = self._table_utils().get_table_data()
+        table_data = self.table_utils.get_rows()
         status = "success"
         message = "查询成功，表格中有数据" if table_data else "查询成功，但表格中无数据"
         result = self._crud_result(

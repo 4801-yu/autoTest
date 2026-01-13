@@ -14,11 +14,10 @@ logger = get_logger("QueryConfigFlow")
 class QueryConfigFlow:
     """查询配置业务流程。"""
 
-    def __init__(self, page, finder, actions, base_test):
-        self.page = page
-        self.finder = finder
-        self.actions = actions
+    def __init__(self, base_test):
         self.base_test = base_test
+        self.page = base_test.page
+        self.finder = base_test.finder
 
     def _find_button(self, labels: list[str]) -> Optional[Any]:
         return self.base_test._find_button(labels)

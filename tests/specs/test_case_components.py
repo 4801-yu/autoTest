@@ -12,7 +12,7 @@ class TestCaseComponents(BaseTest):
 
     def setup_method(self, method):
         super().setup_method(method)
-        self.flow = QueryFlow(self.page, self.finder, self.actions, self)
+        self.flow = QueryFlow(self)
 
     @pytest.mark.parametrize("case_data", load_cases("resources/cases/components"))
     def test_case_components(self, case_data):

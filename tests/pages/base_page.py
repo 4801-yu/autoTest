@@ -4,8 +4,8 @@
 from typing import Optional, List, Dict, Any
 from playwright.sync_api import Page
 
-from config.settings import settings
 from utils.element.element_finder import ElementFinder
+from utils.ui.capability_probe import CapabilityProbe
 from utils.logger import get_logger
 from utils.ui.waiter import Waiter
 
@@ -24,7 +24,7 @@ class BasePage:
             finder: 元素查找器
         """
         self.page = page
-        self.finder = finder or ElementFinder(page)
+        self.finder = finder or ElementFinder(page, CapabilityProbe(page))
 
         # 页面URL（由子类设置）
         self.url = None
@@ -43,7 +43,7 @@ class BasePage:
 
     def wait_for_loading(self, timeout: int = 5000):
         """等待页面加载完成"""
-        Waiter(self.page).wait_for_page_loading(timeout=timeout)
+        Waiter(self.page, self.finder, self.finder.probe).page_ready(timeout_ms=timeout)
 
     def get_title(self) -> str:
         """获取页面标题"""
@@ -88,20 +88,20 @@ class BasePage:
 
     def click_element(self, selector: str):
         """点击元素"""
-        self.finder.click(selector)
+        self.finder.find(selector).click()
 
     def fill_input(self, selector: str, text: str):
         """填充输入框"""
-        self.finder.fill(selector, text)
+        self.finder.find(selector).fill(text)
 
     def select_option(self, selector: str, value: str):
         """选择下拉选项"""
-        self.finder.select_option(selector, value)
+        self.finder.find(selector).select_option(value)
 
     def wait_for_element(self, selector: str, timeout: int = 5000):
         """等待元素出现"""
-        self.finder.wait_for_element(selector, timeout=timeout)
+        self.page.locator(selector).wait_for(timeout=timeout)
 
     def wait_for_element_disappear(self, selector: str, timeout: int = 5000):
         """等待元素消失"""
-        self.finder.wait_for_element_hide(selector, timeout=timeout)
+        self.page.locator(selector).wait_for(state="hidden", timeout=timeout)

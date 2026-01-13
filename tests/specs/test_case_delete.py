@@ -12,7 +12,7 @@ class TestCaseDelete(BaseTest):
 
     def setup_method(self, method):
         super().setup_method(method)
-        self.flow = DeleteFlow(self.page, self.finder, self.actions, self)
+        self.flow = DeleteFlow(self)
 
     @pytest.mark.parametrize("case_data", load_cases("resources/cases/delete"))
     def test_case_delete(self, case_data):

@@ -1,5 +1,13 @@
 """
-通用助手函数
+模块职责:
+    通用助手函数与统一异常模型。
+
+典型使用方式:
+    raise ElementNotFoundError("未找到元素", context={"selector": "#id"})
+
+常见失败原因与排查:
+    - context 字段未补全导致诊断信息不足
+    - screenshot_path 未写入导致排查困难
 """
 import os
 import random
@@ -19,6 +27,55 @@ from urllib.parse import urlparse, urljoin
 from utils.logger import get_logger
 
 logger = get_logger("helpers")
+
+
+class UIAutomationError(Exception):
+    """
+    UI 自动化统一异常基类。
+
+    Attributes:
+        message: 错误描述
+        code: 错误码（可用于分组）
+        context: 诊断上下文字段（selector/label 等）
+        url: 发生错误时的页面 URL
+        screenshot_path: 可选的截图路径
+    """
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        code: str = "UI_AUTOMATION_ERROR",
+        context: Optional[Dict[str, Any]] = None,
+        url: str = "",
+        screenshot_path: Optional[str] = None,
+    ) -> None:
+        super().__init__(message)
+        self.message = message
+        self.code = code
+        self.context = context or {}
+        self.url = url
+        self.screenshot_path = screenshot_path
+
+    def __str__(self) -> str:
+        details = {"code": self.code, "url": self.url, **self.context}
+        return f"{self.message} | {details}"
+
+
+class ElementNotFoundError(UIAutomationError):
+    """元素未找到异常。"""
+
+
+class WaitTimeoutError(UIAutomationError):
+    """等待超时异常。"""
+
+
+class ActionFailedError(UIAutomationError):
+    """动作执行失败异常。"""
+
+
+class AssertionFailedError(UIAutomationError):
+    """断言失败异常。"""
 
 
 def write_json(path: Union[str, Path], data: Any) -> None:

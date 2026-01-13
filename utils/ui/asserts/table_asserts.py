@@ -1,4 +1,13 @@
-"""表格断言适配层。"""
+"""
+模块职责:
+    表格断言适配层。
+
+典型使用方式:
+    TableAsserts(table_utils).assert_has_row({"名称": "示例"})
+
+常见失败原因与排查:
+    - 表头与数据未对齐或表格尚未渲染完成
+"""
 
 from utils.ui.table_utils import TableUtils
 

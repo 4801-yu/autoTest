@@ -65,7 +65,7 @@ class TestSmokeCrud(BaseTest):
         try:
             table = self.page.locator(".vxe-table, .el-table, table").first
             if table.count() > 0 and table.is_visible():
-                meta = self._table_utils().get_column_meta(table)
-                report_ctx.add_fields("table", meta.headers)
+                columns = self.table_utils.get_columns()
+                report_ctx.add_fields("table", [col.name for col in columns])
         except Exception:
             pass

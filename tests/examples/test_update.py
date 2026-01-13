@@ -17,41 +17,38 @@ class TestUpdate(BaseTest):
         if not self.navigate_to(menu_path):
             pytest.skip(f"导航失败: {' > '.join(menu_path)}")
 
-        rows = self._get_table_rows()
+        rows = self.table_utils.get_rows()
         if not rows:
             return self._crud_result("update", "skip", "表格中没有数据", {})
 
         if row_index >= len(rows):
             return self._crud_result("update", "skip", f"行索引超出范围: {row_index}", {})
 
-        row = rows[row_index]
-        edit_btn = self._find_row_action_button(row, ["编辑", "修改", "Edit", "Update"])
-        if not edit_btn:
-            return self._crud_result("update", "skip", "未找到编辑按钮", {})
-
-        edit_btn.click()
+        self.table_utils.click_action_in_row(row_index, "编辑")
         self.page.wait_for_timeout(300)
 
-        if not self._dialog_utils().wait_for_dialog(timeout=10000):
+        try:
+            self.waiter.dialog_ready(timeout_ms=10000)
+        except Exception:
             return self._crud_result("update", "failed", "点击编辑后未弹出编辑表单", {})
 
-        dialog = self._dialog_utils().get_current_dialog()
+        dialog = self.dialog_utils.current_root()
         if not dialog:
             return self._crud_result("update", "failed", "未找到编辑弹窗", {})
 
-        form_handler = self._form_handler()
-        if update_fields:
-            filled_data = form_handler.fill_form(update_fields, container=dialog)
-        else:
-            filled_data = form_handler.fill_form_smart(container=dialog)
+        filled_data = {}
+        data_to_fill = update_fields or {f.label: f"auto_{f.label}" for f in self.form_utils.extract_fields(dialog)}
+        for label, value in data_to_fill.items():
+            self.form_utils.fill(dialog, label, value, strict=False)
+            filled_data[label] = value
 
         if not filled_data:
-            self._dialog_utils().close_dialog(dialog=dialog)
+            self.dialog_utils.close(root=dialog)
             return self._crud_result("update", "failed", "填充更新字段失败", {})
 
         submit_success, submit_msg = self._submit_dialog()
         if not submit_success:
-            self._dialog_utils().close_dialog(dialog=dialog)
+            self.dialog_utils.close(root=dialog)
             return self._crud_result("update", "failed", submit_msg, {"filled_data": filled_data})
 
         verify_msg = "跳过验证"

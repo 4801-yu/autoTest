@@ -76,19 +76,16 @@ project/
 │   │
 │   ├── element/                    # 元素定位与操作
 │   │   ├── element_finder.py
-│   │   ├── element_actions.py
-│   │   └── wait_strategies.py
+│   │   └── __init__.py
 │   │
 │   ├── ui/                         # UI 通用组件能力
-│   │   ├── form_handler.py
 │   │   ├── form_utils.py
 │   │   ├── table_utils.py
 │   │   └── dialog_utils.py
-│   │   ├── query_panel.py
-│   │   ├── table.py
-│   │   ├── dialog.py
+│   │   ├── waiter.py
+│   │   ├── capability_probe.py
 │   │   ├── notification.py
-│   │   ├── form_controls/
+│   │   ├── query_panel.py
 │   │   └── asserts/
 │   │
 │   ├── introspect/                 # UI 自发现层（新增）
@@ -164,3 +161,37 @@ project/
 ├── .env.example
 ├── README.md
 └── .gitignore
+
+## 新版 UI 工具示例
+
+```python
+from utils.element import ElementFinder
+from utils.ui import CapabilityProbe, Waiter, FormUtils, DialogUtils, TableUtils, QueryPanel, Notification
+from utils.reports.report_context import ReportContext
+
+probe = CapabilityProbe(page)
+report = ReportContext(work_id="demo", test_id="demo", nodeid="demo")
+finder = ElementFinder(page, probe, report=report)
+waiter = Waiter(page, finder, probe, report=report)
+form = FormUtils(page, finder, waiter, probe, report=report)
+notification = Notification(page, finder, waiter, report=report)
+dialog = DialogUtils(page, finder, waiter, form, probe, notification, report=report)
+table = TableUtils(page, finder, waiter, probe, report=report)
+panel = QueryPanel(page, finder, waiter, form, probe, report=report)
+
+panel.set("名称", "示例")
+panel.submit()
+waiter.table_ready()
+rows = table.get_rows()
+```
+
+## 已删除的冗余模块（迁移至新入口）
+
+- utils/element/element_actions.py
+- utils/element/wait_strategies.py
+- utils/ui/form_handler.py
+- utils/ui/form_controls/*
+- utils/ui/dialog.py
+- utils/ui/message_box.py
+- utils/ui/table.py
+- utils/ui/query_check.py

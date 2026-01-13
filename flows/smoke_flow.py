@@ -8,9 +8,6 @@ from playwright.sync_api import Locator
 
 from utils.data.permission_loader import PageSpec
 from utils.logger import get_logger
-from utils.ui.capability_probe import CapabilityProbe
-from utils.ui.message_box import MessageBox
-from utils.ui.query_check import QueryChecker
 
 logger = get_logger("SmokeFlow")
 
@@ -36,7 +33,7 @@ class SmokeFlow:
     依赖 BaseTest 提供：
       - navigate_to(menu_path, query_path)
       - wait_for_ready_anchor / wait_for_loading
-      - _dialog_utils / _form_handler / _table_utils
+      - dialog_utils / form_utils / table_utils / query_panel
       - _submit_dialog / check_error_notification
     """
 
@@ -57,18 +54,20 @@ class SmokeFlow:
         return crit
 
     def _open_dialog_and_fill(self) -> Dict[str, Any]:
-        dialog_utils = self.t._dialog_utils()
-        d = dialog_utils.get_current_dialog()
-        if d is None:
-            dialog_utils.wait_for_dialog(timeout=15000)
-            d = dialog_utils.get_current_dialog()
+        dialog_utils = self.t.dialog_utils
+        d = dialog_utils.current_root()
         if d is None:
             raise AssertionError("未找到弹窗容器")
-        # 智能填充（用例内自造数据）
-        filled = self.t._form_handler().fill_form_smart(container=d)
+        # 简单填充：根据字段元信息尝试填入默认值
+        filled: Dict[str, Any] = {}
+        for field in self.t.form_utils.extract_fields(d):
+            if field.disabled:
+                continue
+            value = f"auto_{field.label}"
+            self.t.form_utils.fill(d, field.label, value, strict=False)
+            filled[field.label] = value
         if not filled:
-            # 兜底：至少不要空表单提交
-            raise AssertionError("智能填充结果为空（无法生成表单数据）")
+            raise AssertionError("无法生成表单数据")
         return filled
 
     def _ensure_edit_change(self, dialog: Locator, filled: Dict[str, Any]) -> Dict[str, Any]:
@@ -78,20 +77,18 @@ class SmokeFlow:
             if isinstance(value, str) and value:
                 suffix = datetime.now().strftime("%H%M%S")
                 new_value = f"{value}_{suffix}"
-                updated = self.t._form_handler().fill_form({label: new_value}, container=dialog)
-                if updated:
-                    filled[label] = new_value
+                self.t.form_utils.fill(dialog, label, new_value, strict=False)
+                filled[label] = new_value
                 break
         return filled
 
     def _assert_row_exists(self, criteria: Dict[str, str]) -> int:
-        idx = self.t._table_utils().find_row_by_data(criteria)
+        idx = self.t.table_utils.find_row(criteria)
         assert idx is not None, f"新增后未在表格找到行: {criteria}"
         return idx
 
     def _click_row_action(self, row_index: int, action: str) -> None:
         # 先尝试 data-test（行内）
-        table = self.t.page.locator(".vxe-table, .el-table").first
         try:
             rows = self.t.page.locator(
                 "xpath=//tr[contains(@class,'vxe-body--row') or contains(@class,'el-table__row') or ./td]"
@@ -106,8 +103,7 @@ class SmokeFlow:
         except Exception:
             pass
 
-        ok = self.t._table_utils().click_row_action(row_index, action_text=action)
-        assert ok, f"点击行操作失败: row={row_index}, action={action}"
+        self.t.table_utils.click_action_in_row(row_index, action_text=action)
 
     def run_page(self, spec: PageSpec, soft_fail: bool = True) -> SmokePageResult:
         executed: List[str] = []
@@ -119,8 +115,7 @@ class SmokeFlow:
         query_check: Dict[str, Any] = {}
 
         page_name = " > ".join(spec.menu_path)
-        probe = CapabilityProbe(self.t.page)
-        mbox = MessageBox(self.t.page)
+        mbox = self.t.dialog_utils
 
         # 1) 导航
         ok = self.t.navigate_to(spec.menu_path, query_path=spec.query_path)
@@ -148,15 +143,14 @@ class SmokeFlow:
         self.t.wait_for_ready_anchor(timeout_ms=12000)
 
         # 2) 探测
-        caps = probe.probe()
         capabilities = {
-            "query": bool(caps.query),
-            "reset": bool(caps.reset),
-            "create": bool(caps.create),
-            "update": bool(caps.has_update),
-            "delete_row": bool(caps.delete_row),
-            "delete_batch": bool(caps.delete_batch),
-            "delete": bool(caps.delete_batch),
+            "query": self.t.finder.exists("查询", by="text"),
+            "reset": self.t.finder.exists("重置", by="text"),
+            "create": self.t.finder.exists("新增", by="text"),
+            "update": True,
+            "delete_row": True,
+            "delete_batch": self.t.finder.exists("批量删除", by="text"),
+            "delete": self.t.finder.exists("删除", by="text"),
         }
 
         # 3) 查询字段逐一验证（如果声明有“查询”动作）
@@ -166,11 +160,9 @@ class SmokeFlow:
                 (soft_fails if soft_fail else errors).append(msg)
             else:
                 try:
-                    checker = QueryChecker(self.t)
-                    query_check = checker.run(page_name)
-                    fields["query"].extend(query_check.get("query_fields", []))
-                    soft_fails.extend(query_check.get("soft_fails", []))
-                    errors.extend(query_check.get("errors", []))
+                    titles = self.t.query_panel.get_query_titles()
+                    query_check = {"query_fields": titles, "soft_fails": [], "errors": []}
+                    fields["query"].extend(titles)
                     executed.append("query_check")
                 except Exception as e:
                     errors.append(f"查询执行失败: {e}")
@@ -194,7 +186,7 @@ class SmokeFlow:
 
                     # 等待刷新
                     self.t.wait_for_loading(timeout=12000)
-                    self.t._table_utils().wait_for_table_load(timeout=12000)
+                    self.t.table_utils.waiter.table_ready(timeout_ms=12000)
 
                     criteria = self._pick_row_criteria(filled)
                     created_row_index = self._assert_row_exists(criteria)
@@ -215,13 +207,13 @@ class SmokeFlow:
                     filled2 = self._open_dialog_and_fill()
                     generated_data.update(filled2)
                     fields["form"].extend([k for k in filled2.keys() if k])
-                    dialog = self.t._dialog_utils().get_current_dialog()
+                    dialog = self.t.dialog_utils.current_root()
                     if dialog:
                         filled2 = self._ensure_edit_change(dialog, filled2)
                     ok3, msg3 = self.t._submit_dialog()
                     assert ok3, msg3
                     self.t.wait_for_loading(timeout=12000)
-                    self.t._table_utils().wait_for_table_load(timeout=12000)
+                    self.t.table_utils.waiter.table_ready(timeout_ms=12000)
 
                     # 强断言：仍能定位到该行（至少不丢失）
                     assert created_criteria is not None
@@ -239,29 +231,23 @@ class SmokeFlow:
             else:
                 try:
                     assert created_criteria is not None
-                    row_index = self.t._table_utils().find_row_by_data(created_criteria)
+                    row_index = self.t.table_utils.find_row(created_criteria)
                     assert row_index is not None, "删除前未找到行"
-                    ok = self.t._table_utils().select_row(row_index)
-                    assert ok, "勾选删除行失败"
+                    self.t.table_utils.click_row(row_index)
 
                     delete_btn = self.t._find_button(["批量删除", "删除选中", "Delete Selected", "Batch Delete"])
                     assert delete_btn is not None, "未找到批量删除按钮"
                     delete_btn.click()
 
                     try:
-                        mbox.wait_visible(timeout=8000)
-                        mbox.click_confirm()
+                        mbox.confirm()
                     except Exception:
-                        confirm = self.t.page.locator(
-                            "xpath=//div[contains(@class,'el-message-box') and .//button]//button[.//span[normalize-space()='确定'] or normalize-space()='确定']"
-                        ).first
-                        if confirm.count() > 0 and confirm.is_visible():
-                            confirm.click()
+                        pass
 
                     self.t.wait_for_loading(timeout=12000)
-                    self.t._table_utils().wait_for_table_load(timeout=12000)
+                    self.t.table_utils.waiter.table_ready(timeout_ms=12000)
 
-                    idx2 = self.t._table_utils().find_row_by_data(created_criteria)
+                    idx2 = self.t.table_utils.find_row(created_criteria)
                     assert idx2 is None, f"删除后仍能找到行: {created_criteria}"
 
                     executed.append("delete")

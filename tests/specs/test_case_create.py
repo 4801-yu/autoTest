@@ -14,7 +14,7 @@ class TestCaseCreate(BaseTest):
 
     def setup_method(self, method):
         super().setup_method(method)
-        self.flow = CreateFlow(self.page, self.finder, self.actions, self)
+        self.flow = CreateFlow(self)
 
     @pytest.mark.parametrize("case_data", load_cases("resources/cases/create"))
     def test_case_create(self, case_data):

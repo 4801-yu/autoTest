@@ -27,9 +27,7 @@ class TestDelete(BaseTest):
         if row_index >= len(rows):
             return self._crud_result("delete", "skip", f"行索引超出范围: {row_index}", {})
 
-        ok = self._table_utils().select_row(row_index)
-        if not ok:
-            return self._crud_result("delete", "skip", "勾选删除行失败", {})
+        self.table_utils.click_row(row_index)
 
         delete_btn = self._find_button(["批量删除", "删除选中", "Delete Selected", "Batch Delete"])
         if not delete_btn:
@@ -39,10 +37,11 @@ class TestDelete(BaseTest):
         self.page.wait_for_timeout(300)
 
         if need_confirm:
-            dialog_utils = self._dialog_utils()
-            dialog = dialog_utils.get_current_dialog()
-            if not dialog or not dialog_utils.confirm_dialog(dialog=dialog):
+            dialog_utils = self.dialog_utils
+            dialog = dialog_utils.current_root()
+            if not dialog:
                 return self._crud_result("delete", "failed", "删除确认失败", {})
+            dialog_utils.confirm(root=dialog)
 
         self.page.wait_for_timeout(800)
 

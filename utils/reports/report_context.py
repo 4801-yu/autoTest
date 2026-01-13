@@ -1,14 +1,24 @@
+"""
+模块职责:
+    ReportContext 测试过程总线，统一记录步骤、字段、表格、弹窗、通知与错误。
+
+典型使用方式:
+    report.add_step("login", {"user": "demo"})
+
+常见失败原因与排查:
+    - 未注入 report 导致诊断信息缺失
+"""
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Union
 import html
 import json
 
 from config.settings import settings
-from utils.helpers import write_json
+from utils.helpers import UIAutomationError, write_json
 from utils.paths import sanitize_filename
 
 
@@ -33,8 +43,12 @@ class ReportContext:
     capabilities: Dict[str, bool] = field(default_factory=dict)
     generated_data: Dict[str, Any] = field(default_factory=dict)
     fields: Dict[str, List[str]] = field(default_factory=lambda: {"form": [], "table": [], "query": []})
+    steps: List[Dict[str, Any]] = field(default_factory=list)
+    tables: List[Dict[str, Any]] = field(default_factory=list)
+    dialogs: List[Dict[str, Any]] = field(default_factory=list)
+    notifications: List[Dict[str, Any]] = field(default_factory=list)
+    errors: List[Dict[str, Any]] = field(default_factory=list)
     soft_fails: List[str] = field(default_factory=list)
-    errors: List[str] = field(default_factory=list)
     artifacts_dir: Path = field(default_factory=Path)
     artifacts: List[str] = field(default_factory=list)
     started_at: str = field(default_factory=_now_ts)
@@ -82,9 +96,56 @@ class ReportContext:
         if message:
             self.soft_fails.append(message)
 
-    def add_error(self, message: str) -> None:
-        if message:
-            self.errors.append(message)
+    def add_error(self, error: Union[str, UIAutomationError]) -> None:
+        """
+        记录错误信息。
+
+        Args:
+            error: UIAutomationError 或字符串。
+        """
+        if isinstance(error, UIAutomationError):
+            self.errors.append(
+                {
+                    "message": error.message,
+                    "code": error.code,
+                    "context": error.context,
+                    "url": error.url,
+                    "screenshot_path": error.screenshot_path,
+                }
+            )
+        elif error:
+            self.errors.append({"message": str(error)})
+
+    def add_step(self, name: str, data: Dict[str, Any]) -> None:
+        """记录步骤信息。"""
+        self.steps.append({"name": name, "data": data})
+
+    def add_field_action(
+        self, action: str, label: str, value: Any, control_type: str, result: str
+    ) -> None:
+        """记录表单字段动作。"""
+        self.steps.append(
+            {
+                "type": "field",
+                "action": action,
+                "label": label,
+                "value": value,
+                "control_type": control_type,
+                "result": result,
+            }
+        )
+
+    def add_table_snapshot(self, columns: List[str], rows_preview: List[Dict[str, Any]]) -> None:
+        """记录表格快照。"""
+        self.tables.append({"columns": columns, "rows_preview": rows_preview})
+
+    def add_dialog_action(self, title: str, action: str, detail: Dict[str, Any]) -> None:
+        """记录弹窗操作。"""
+        self.dialogs.append({"title": title, "action": action, "detail": detail})
+
+    def add_notification(self, title: str, message: str, level: str) -> None:
+        """记录通知信息。"""
+        self.notifications.append({"title": title, "message": message, "level": level})
 
     def add_artifact(self, path: Path) -> None:
         try:
@@ -110,6 +171,10 @@ class ReportContext:
             "capabilities": self.capabilities,
             "generated_data": self.generated_data,
             "fields": self.fields,
+            "steps": self.steps,
+            "tables": self.tables,
+            "dialogs": self.dialogs,
+            "notifications": self.notifications,
             "soft_fails": self.soft_fails,
             "errors": self.errors,
             "artifacts_dir": str(self.artifacts_dir),
@@ -168,6 +233,10 @@ class ReportContext:
             self._details_block("Generated Data", _format_json(self.generated_data)),
             self._details_block("Page Fields", _format_json(self.fields)),
             self._details_block("Capability Probe", _format_json(self.capabilities)),
+            self._details_block("Steps", _format_json(self.steps)),
+            self._details_block("Tables", _format_json(self.tables)),
+            self._details_block("Dialogs", _format_json(self.dialogs)),
+            self._details_block("Notifications", _format_json(self.notifications)),
         ]
 
         if self.soft_fails:
