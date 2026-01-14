@@ -14,12 +14,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import Enum
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Iterable, List, Optional, Sequence
+import time
 import re
 
 from playwright.sync_api import Locator, Page
 
-from utils.helpers import ElementNotFoundError
+from utils.helpers import ActionFailedError, ElementNotFoundError
 from utils.logger import get_logger
 from utils.reports.report_context import ReportContext
 from utils.ui.capability_probe import CapabilityProbe
@@ -37,6 +38,13 @@ class ControlType(str, Enum):
     DATE_PICKER = "date_picker"
     DICT_SELECT = "dict_select"
     JSON_INPUT = "json_input"
+    RADIO = "radio"
+    CHECKBOX = "checkbox"
+    SWITCH = "switch"
+    NUMBER_INPUT = "number_input"
+    UPLOAD = "upload"
+    TREE_SELECT = "tree_select"
+    REMOTE_SELECT = "remote_select"
 
 
 @dataclass(frozen=True)
@@ -57,6 +65,38 @@ class BaseControlAdapter:
 
     control_type: ControlType = ControlType.INPUT
 
+    def __init__(
+        self,
+        *,
+        waiter: Waiter,
+        probe: CapabilityProbe,
+        report: Optional[ReportContext] = None,
+    ) -> None:
+        """
+        初始化控件适配器。
+
+        Args:
+            waiter: Waiter 实例，用于等待异步完成。
+            probe: CapabilityProbe 实例，用于组件差异识别。
+            report: ReportContext 实例，用于记录动作。
+
+        Returns:
+            None。
+
+        Raises:
+            无显式异常。
+
+        示例:
+            adapter = InputAdapter(waiter=waiter, probe=probe, report=report)
+
+        排查点:
+            - report 未注入导致步骤记录缺失
+            - waiter/probe 为空导致适配能力下降
+        """
+        self.waiter = waiter
+        self.probe = probe
+        self.report = report
+
     def detect(self, content: Locator) -> bool:
         """判断控件是否匹配。"""
         raise NotImplementedError
@@ -72,6 +112,10 @@ class BaseControlAdapter:
     def clear(self, content: Locator) -> None:
         """清空控件。"""
         content.fill("")
+
+    def _report_step(self, name: str, data: Dict[str, Any]) -> None:
+        if self.report:
+            self.report.add_step(name, data)
 
     def _latest_visible_panel(self, page: Page, selector: str, *, panel_type: str) -> Locator:
         """
@@ -135,7 +179,7 @@ class SelectAdapter(BaseControlAdapter):
         trigger.click()
         panel = self._latest_visible_panel(
             content.page,
-            ".el-select-dropdown:visible, .ant-select-dropdown:visible",
+            self.probe.select_dropdown_selector(),
             panel_type="select",
         )
         value_text = str(value)
@@ -240,6 +284,1242 @@ class JsonInputAdapter(BaseControlAdapter):
         return (editable.evaluate("el => el.innerText") or "").strip()
 
 
+class RadioAdapter(BaseControlAdapter):
+    """
+    单选控件适配器（RadioGroup）。
+
+    适配 DOM:
+        - Element UI/Plus: .el-radio-group/.el-radio
+        - Ant Design: .ant-radio-group/.ant-radio-wrapper
+        - 原生: input[type=radio] 或 role=radio
+
+    典型场景:
+        - 单选按钮组按文本选择
+        - 需要读取当前选项文本
+
+    常见失败原因与排查:
+        - 文本被包裹在自定义插槽导致取值为空
+        - 选项不在当前字段容器内（检查 content 作用域）
+        - 组件不支持取消选中（clear 为 no-op）
+    """
+
+    control_type = ControlType.RADIO
+
+    def detect(self, content: Locator) -> bool:
+        """
+        判断是否为单选控件。
+
+        Args:
+            content: 字段内容区域。
+
+        Returns:
+            True/False。
+
+        Raises:
+            无显式异常。
+
+        示例:
+            if adapter.detect(content):
+                ...
+
+        排查点:
+            - 组件未渲染完成导致计数为 0
+            - 自定义样式覆盖类名导致检测失败
+        """
+        return (
+            content.locator(".el-radio-group, .el-radio").count() > 0
+            or content.locator(".ant-radio-group, .ant-radio").count() > 0
+            or content.locator("input[type='radio'], [role='radio']").count() > 0
+        )
+
+    def fill(self, content: Locator, value: Any) -> Any:
+        """
+        按文本选择单选项。
+
+        Args:
+            content: 字段内容区域。
+            value: 目标选项文本。
+
+        Returns:
+            实际填充值文本。
+
+        Raises:
+            ActionFailedError: 未找到对应选项。
+
+        示例:
+            adapter.fill(content, "启用")
+
+        排查点:
+            - 选项文本存在空格/换行导致匹配失败
+            - content 作用域错误导致误选
+        """
+        value_text = str(value).strip()
+        option = self._find_option(content, value_text)
+        if option is None:
+            error = ActionFailedError(
+                f"未找到单选项: {value_text}",
+                code="RADIO_OPTION_NOT_FOUND",
+                context={"value": value_text, "control_type": self.control_type.value},
+                url=content.page.url,
+            )
+            if self.report:
+                self.report.add_error(error)
+            raise error
+        option.click()
+        self._report_step("form.radio.fill", {"value": value_text})
+        return value_text
+
+    def get(self, content: Locator) -> Any:
+        """
+        获取当前选中项文本。
+
+        Args:
+            content: 字段内容区域。
+
+        Returns:
+            选中项文本或空字符串。
+
+        Raises:
+            无显式异常。
+
+        示例:
+            current = adapter.get(content)
+
+        排查点:
+            - 选项文本被隐藏导致读取为空
+            - 选中状态未同步到 class/aria
+        """
+        selected = self._selected_options(content)
+        if not selected:
+            return ""
+        return selected[0]
+
+    def clear(self, content: Locator) -> None:
+        """
+        清空单选项（如支持取消）。
+
+        Args:
+            content: 字段内容区域。
+
+        Returns:
+            None。
+
+        Raises:
+            无显式异常。
+
+        示例:
+            adapter.clear(content)
+
+        排查点:
+            - 单选组件不支持取消，只能记录 noop
+        """
+        selected = self._selected_locators(content)
+        if selected is None:
+            self._report_step("form.radio.clear", {"result": "noop", "reason": "no_selection"})
+            return
+        if content.locator("[data-allow-unselect='true'], [data-allow-uncheck='true']").count() > 0:
+            # 只有显式支持取消时才点击，避免误触导致选择变化。
+            selected.click()
+            self._report_step("form.radio.clear", {"result": "clicked"})
+            return
+        self._report_step(
+            "form.radio.clear",
+            {"result": "noop", "reason": "radio_does_not_support_unselect"},
+        )
+
+    def _find_option(self, content: Locator, value_text: str) -> Optional[Locator]:
+        options = self._option_locators(content)
+        for idx in range(options.count()):
+            option = options.nth(idx)
+            text = self._option_text(option)
+            if text == value_text:
+                return option
+        return None
+
+    def _selected_locators(self, content: Locator) -> Optional[Locator]:
+        selected = content.locator(
+            ".el-radio.is-checked, .ant-radio-wrapper-checked, [role='radio'][aria-checked='true']"
+        )
+        if selected.count() > 0:
+            return selected.first
+        checked_input = content.locator("input[type='radio']:checked")
+        if checked_input.count() > 0:
+            return checked_input.first.locator("xpath=ancestor::label[1]")
+        return None
+
+    def _selected_options(self, content: Locator) -> List[str]:
+        selected_texts: List[str] = []
+        selected = content.locator(
+            ".el-radio.is-checked, .ant-radio-wrapper-checked, [role='radio'][aria-checked='true']"
+        )
+        for idx in range(selected.count()):
+            selected_texts.append(self._option_text(selected.nth(idx)))
+        checked = content.locator("input[type='radio']:checked")
+        for idx in range(checked.count()):
+            label = checked.nth(idx).locator("xpath=ancestor::label[1]")
+            selected_texts.append(self._option_text(label))
+        return [text for text in selected_texts if text]
+
+    def _option_locators(self, content: Locator) -> Locator:
+        return content.locator(
+            ".el-radio, .ant-radio-wrapper, [role='radio'], label:has(input[type='radio'])"
+        )
+
+    def _option_text(self, option: Locator) -> str:
+        text = option.locator(".el-radio__label, .ant-radio-label").first.text_content()
+        if text:
+            return text.strip()
+        return (option.text_content() or "").strip()
+
+
+class CheckboxAdapter(BaseControlAdapter):
+    """
+    多选控件适配器（CheckboxGroup）。
+
+    适配 DOM:
+        - Element UI/Plus: .el-checkbox-group/.el-checkbox
+        - Ant Design: .ant-checkbox-group/.ant-checkbox-wrapper
+        - 原生: input[type=checkbox]
+
+    典型场景:
+        - 多选项勾选/取消
+        - 读取已选列表
+
+    常见失败原因与排查:
+        - 选项文本被隐藏或模板自定义
+        - 控件处于禁用状态无法点击
+        - 传入值与选项文本不一致
+    """
+
+    control_type = ControlType.CHECKBOX
+
+    def detect(self, content: Locator) -> bool:
+        """
+        判断是否为多选控件。
+
+        Args:
+            content: 字段内容区域。
+
+        Returns:
+            True/False。
+
+        Raises:
+            无显式异常。
+
+        示例:
+            if adapter.detect(content):
+                ...
+
+        排查点:
+            - 组件未渲染导致检测失败
+        """
+        return (
+            content.locator(".el-checkbox-group, .el-checkbox").count() > 0
+            or content.locator(".ant-checkbox-group, .ant-checkbox-wrapper").count() > 0
+            or content.locator("input[type='checkbox']").count() > 0
+        )
+
+    def fill(self, content: Locator, value: Any) -> Any:
+        """
+        按文本批量勾选/取消勾选。
+
+        Args:
+            content: 字段内容区域。
+            value: 单个值或列表/集合。
+
+        Returns:
+            实际选中值列表。
+
+        Raises:
+            ActionFailedError: 选项不存在。
+
+        示例:
+            adapter.fill(content, ["A", "B"])
+
+        排查点:
+            - 选项文本与传入值不一致
+            - 选项被禁用无法点击
+        """
+        target_values = self._normalize_values(value)
+        options = self._option_map(content)
+        missing = [val for val in target_values if val not in options]
+        if missing:
+            error = ActionFailedError(
+                "部分多选项不存在",
+                code="CHECKBOX_OPTION_NOT_FOUND",
+                context={"missing": missing, "available": list(options.keys())[:10]},
+                url=content.page.url,
+            )
+            if self.report:
+                self.report.add_error(error)
+            raise error
+        for option_value, option_loc in options.items():
+            should_check = option_value in target_values
+            is_checked = self._is_checked(option_loc)
+            if should_check != is_checked:
+                # 仅当目标状态不一致时才点击，避免触发不必要的事件。
+                option_loc.click()
+        self._report_step(
+            "form.checkbox.fill",
+            {"values": list(target_values), "selected": self.get(content)},
+        )
+        return list(target_values)
+
+    def get(self, content: Locator) -> Any:
+        """
+        获取已勾选项文本列表。
+
+        Args:
+            content: 字段内容区域。
+
+        Returns:
+            已选项列表。
+
+        Raises:
+            无显式异常。
+
+        示例:
+            adapter.get(content) -> ["A", "B"]
+
+        排查点:
+            - 选中状态未同步到 class/aria
+        """
+        selected: List[str] = []
+        options = self._option_map(content)
+        for value, option in options.items():
+            if self._is_checked(option):
+                selected.append(value)
+        return selected
+
+    def clear(self, content: Locator) -> None:
+        """
+        取消全部勾选。
+
+        Args:
+            content: 字段内容区域。
+
+        Returns:
+            None。
+
+        Raises:
+            无显式异常。
+
+        示例:
+            adapter.clear(content)
+
+        排查点:
+            - 选项被禁用导致无法取消
+        """
+        options = self._option_map(content)
+        changed = False
+        for option in options.values():
+            if self._is_checked(option):
+                option.click()
+                changed = True
+        if not changed:
+            # 没有已勾选项时记录 noop，便于报告排查。
+            self._report_step("form.checkbox.clear", {"result": "noop"})
+            return
+        self._report_step("form.checkbox.clear", {"result": "cleared"})
+
+    def _normalize_values(self, value: Any) -> List[str]:
+        if isinstance(value, (list, tuple, set)):
+            return [str(item).strip() for item in value]
+        return [str(value).strip()]
+
+    def _option_map(self, content: Locator) -> Dict[str, Locator]:
+        options = content.locator(
+            ".el-checkbox, .ant-checkbox-wrapper, label:has(input[type='checkbox'])"
+        )
+        mapping: Dict[str, Locator] = {}
+        for idx in range(options.count()):
+            option = options.nth(idx)
+            text = self._option_text(option)
+            if text:
+                mapping[text] = option
+        return mapping
+
+    def _option_text(self, option: Locator) -> str:
+        text = option.locator(".el-checkbox__label").first.text_content()
+        if text:
+            return text.strip()
+        return (option.text_content() or "").strip()
+
+    def _is_checked(self, option: Locator) -> bool:
+        if option.locator("input[type='checkbox']").count() > 0:
+            return option.locator("input[type='checkbox']").first.is_checked()
+        return option.locator(".is-checked, .ant-checkbox-checked").count() > 0
+
+
+class SwitchAdapter(BaseControlAdapter):
+    """
+    开关控件适配器（Switch）。
+
+    适配 DOM:
+        - Element UI/Plus: .el-switch
+        - Ant Design: .ant-switch
+        - 原生: role=switch 或 input[type=checkbox]
+
+    典型场景:
+        - 布尔开关切换
+        - 读取开关状态
+
+    常见失败原因与排查:
+        - 文本值无法识别为 bool
+        - 控件为 disabled 导致点击无效
+        - 开关状态通过自定义样式渲染未同步 aria-checked
+    """
+
+    control_type = ControlType.SWITCH
+
+    def detect(self, content: Locator) -> bool:
+        """
+        判断是否为开关控件。
+
+        Args:
+            content: 字段内容区域。
+
+        Returns:
+            True/False。
+
+        Raises:
+            无显式异常。
+
+        示例:
+            if adapter.detect(content):
+                ...
+
+        排查点:
+            - 自定义开关未使用标准 role/class
+        """
+        return (
+            content.locator(".el-switch, .ant-switch").count() > 0
+            or content.locator("[role='switch']").count() > 0
+        )
+
+    def fill(self, content: Locator, value: Any) -> Any:
+        """
+        设置开关状态。
+
+        Args:
+            content: 字段内容区域。
+            value: bool 或常见字符串（true/false/开/关）。
+
+        Returns:
+            bool 目标状态。
+
+        Raises:
+            ActionFailedError: 传入值不可识别。
+
+        示例:
+            adapter.fill(content, "开")
+
+        排查点:
+            - 传入值为非布尔语义
+            - 开关被禁用无法点击
+        """
+        target = self._normalize_bool(value)
+        current = self.get(content)
+        if current != target:
+            # 只有当状态不一致时才切换，避免重复触发事件。
+            self._switch_root(content).click()
+        self._report_step("form.switch.fill", {"target": target, "before": current})
+        return target
+
+    def get(self, content: Locator) -> Any:
+        """
+        获取当前开关状态。
+
+        Args:
+            content: 字段内容区域。
+
+        Returns:
+            bool 状态。
+
+        Raises:
+            无显式异常。
+
+        示例:
+            adapter.get(content) -> True
+
+        排查点:
+            - aria-checked 未同步到 DOM
+        """
+        root = self._switch_root(content)
+        if root.locator("[aria-checked='true']").count() > 0:
+            return True
+        if root.locator(".is-checked, .ant-switch-checked").count() > 0:
+            return True
+        return False
+
+    def clear(self, content: Locator) -> None:
+        """
+        清空开关（关闭）。
+
+        Args:
+            content: 字段内容区域。
+
+        Returns:
+            None。
+
+        Raises:
+            无显式异常。
+
+        示例:
+            adapter.clear(content)
+
+        排查点:
+            - 组件没有可关闭状态或被禁用
+        """
+        if self.get(content):
+            # clear 定义为关闭开关，符合布尔语义。
+            self._switch_root(content).click()
+            self._report_step("form.switch.clear", {"result": "off"})
+        else:
+            self._report_step("form.switch.clear", {"result": "noop"})
+
+    def _switch_root(self, content: Locator) -> Locator:
+        return content.locator(".el-switch, .ant-switch, [role='switch']").first
+
+    def _normalize_bool(self, value: Any) -> bool:
+        if isinstance(value, bool):
+            return value
+        if value is None:
+            return False
+        text = str(value).strip().lower()
+        truthy = {"true", "1", "yes", "y", "on", "开", "开启"}
+        falsy = {"false", "0", "no", "n", "off", "关", "关闭"}
+        if text in truthy:
+            return True
+        if text in falsy:
+            return False
+        raise ActionFailedError(
+            "无法识别开关值",
+            code="SWITCH_VALUE_INVALID",
+            context={"value": value},
+            url=self.waiter.page.url,
+        )
+
+
+class NumberInputAdapter(BaseControlAdapter):
+    """
+    数字输入控件适配器（InputNumber/Step）。
+
+    适配 DOM:
+        - Element UI/Plus: .el-input-number
+        - Ant Design: .ant-input-number
+        - 原生: input[type=number]
+
+    典型场景:
+        - 直接输入数字或步进输入
+        - 读取数字值并转换为 int/float
+
+    常见失败原因与排查:
+        - 数字格式被控件拦截（检查输入顺序/是否需要 Enter）
+        - 控件禁止空值导致 clear 不生效
+        - 值为非数字字符串导致解析失败
+    """
+
+    control_type = ControlType.NUMBER_INPUT
+
+    def detect(self, content: Locator) -> bool:
+        """
+        判断是否为数字输入控件。
+
+        Args:
+            content: 字段内容区域。
+
+        Returns:
+            True/False。
+
+        Raises:
+            无显式异常。
+
+        示例:
+            if adapter.detect(content):
+                ...
+
+        排查点:
+            - 组件未渲染导致检测失败
+        """
+        return (
+            content.locator(".el-input-number, .ant-input-number").count() > 0
+            or content.locator("input[type='number']").count() > 0
+        )
+
+    def fill(self, content: Locator, value: Any) -> Any:
+        """
+        填充数字输入框。
+
+        Args:
+            content: 字段内容区域。
+            value: int/float/数字字符串。
+
+        Returns:
+            实际填充值（int/float 或空字符串）。
+
+        Raises:
+            ActionFailedError: 输入值非数字。
+
+        示例:
+            adapter.fill(content, 12.5)
+
+        排查点:
+            - 控件不允许空值
+            - 输入后格式化导致值被截断
+        """
+        parsed = self._parse_number(value)
+        input_field = self._input_field(content)
+        input_field.click()
+        input_field.press("Control+A")
+        input_field.press("Backspace")
+        # 使用 type 逐字输入，避免组件格式化拦截导致 value 丢失。
+        input_field.type(str(parsed))
+        input_field.press("Enter")
+        self._report_step("form.number.fill", {"value": parsed})
+        return parsed
+
+    def get(self, content: Locator) -> Any:
+        """
+        获取数字输入值。
+
+        Args:
+            content: 字段内容区域。
+
+        Returns:
+            int/float 或字符串。
+
+        Raises:
+            无显式异常。
+
+        示例:
+            adapter.get(content) -> 10
+
+        排查点:
+            - 输入框展示格式与实际值不一致
+        """
+        input_field = self._input_field(content)
+        raw = input_field.input_value().strip()
+        if raw == "":
+            return ""
+        try:
+            number = float(raw)
+        except ValueError:
+            return raw
+        if number.is_integer():
+            return int(number)
+        return number
+
+    def clear(self, content: Locator) -> None:
+        """
+        清空数字输入框。
+
+        Args:
+            content: 字段内容区域。
+
+        Returns:
+            None。
+
+        Raises:
+            无显式异常。
+
+        示例:
+            adapter.clear(content)
+
+        排查点:
+            - 控件不允许空值导致回退为 0
+        """
+        input_field = self._input_field(content)
+        input_field.click()
+        input_field.press("Control+A")
+        input_field.press("Backspace")
+        if input_field.input_value().strip():
+            # 部分数字控件不允许空值，回退为 0。
+            input_field.type("0")
+        self._report_step("form.number.clear", {"result": input_field.input_value()})
+
+    def _input_field(self, content: Locator) -> Locator:
+        field = content.locator(
+            ".el-input-number input, .ant-input-number input, input[type='number']"
+        )
+        if field.count() == 0:
+            raise ActionFailedError(
+                "未找到数字输入框",
+                code="NUMBER_INPUT_NOT_FOUND",
+                context={"control_type": self.control_type.value},
+                url=content.page.url,
+            )
+        return field.first
+
+    def _parse_number(self, value: Any) -> Any:
+        if isinstance(value, (int, float)):
+            return value
+        text = str(value).strip()
+        if text == "":
+            return ""
+        try:
+            return int(text)
+        except ValueError:
+            pass
+        try:
+            return float(text)
+        except ValueError as exc:
+            raise ActionFailedError(
+                "数字输入不支持非数字字符串",
+                code="NUMBER_INPUT_INVALID",
+                context={"value": value},
+                url=self.waiter.page.url,
+            ) from exc
+
+
+class UploadAdapter(BaseControlAdapter):
+    """
+    上传控件适配器（Upload）。
+
+    适配 DOM:
+        - Element UI/Plus: .el-upload + input[type=file]
+        - Ant Design: .ant-upload + input[type=file]
+        - 原生: input[type=file]
+
+    典型场景:
+        - 单文件/多文件上传
+        - 读取上传列表
+
+    常见失败原因与排查:
+        - input[type=file] 被隐藏且未被定位到
+        - 上传后异步未完成导致列表为空
+        - 删除按钮未渲染或被权限隐藏
+    """
+
+    control_type = ControlType.UPLOAD
+
+    def detect(self, content: Locator) -> bool:
+        """
+        判断是否为上传控件。
+
+        Args:
+            content: 字段内容区域。
+
+        Returns:
+            True/False。
+
+        Raises:
+            无显式异常。
+
+        示例:
+            if adapter.detect(content):
+                ...
+
+        排查点:
+            - input[type=file] 被隐藏或未渲染
+        """
+        return (
+            content.locator("input[type='file']").count() > 0
+            or content.locator(".el-upload, .ant-upload").count() > 0
+        )
+
+    def fill(self, content: Locator, value: Any) -> Any:
+        """
+        上传文件（支持多文件）。
+
+        Args:
+            content: 字段内容区域。
+            value: 文件路径或路径列表。
+
+        Returns:
+            文件路径列表。
+
+        Raises:
+            ActionFailedError: 未找到上传输入框。
+
+        示例:
+            adapter.fill(content, "/tmp/demo.png")
+
+        排查点:
+            - 上传后异步未完成，列表未刷新
+            - 文件路径不存在导致浏览器拒绝上传
+        """
+        files = self._normalize_files(value)
+        file_input = self._file_input(content)
+        file_input.set_input_files(files)
+        # 上传通常伴随异步加载或进度提示，优先等待 loading 消失。
+        self.waiter.loading_gone(timeout_ms=30000)
+        self._report_step("form.upload.fill", {"files": files})
+        return files
+
+    def get(self, content: Locator) -> Any:
+        """
+        获取已上传文件名列表。
+
+        Args:
+            content: 字段内容区域。
+
+        Returns:
+            文件名列表。
+
+        Raises:
+            无显式异常。
+
+        示例:
+            adapter.get(content) -> ["demo.png"]
+
+        排查点:
+            - 上传列表 DOM 结构被自定义
+        """
+        names: List[str] = []
+        name_locators = content.locator(
+            ".el-upload-list__item-name, .ant-upload-list-item-name, .el-upload-list__item"
+        )
+        for idx in range(name_locators.count()):
+            text = (name_locators.nth(idx).text_content() or "").strip()
+            if text:
+                names.append(text)
+        return names
+
+    def clear(self, content: Locator) -> None:
+        """
+        清空上传列表。
+
+        Args:
+            content: 字段内容区域。
+
+        Returns:
+            None。
+
+        Raises:
+            ActionFailedError: 未找到删除按钮。
+
+        示例:
+            adapter.clear(content)
+
+        排查点:
+            - 删除按钮被隐藏或权限控制
+        """
+        remove_buttons = content.locator(self.probe.upload_remove_selector())
+        if remove_buttons.count() == 0:
+            error = ActionFailedError(
+                "未找到上传删除按钮",
+                code="UPLOAD_REMOVE_NOT_FOUND",
+                context={
+                    "control_type": self.control_type.value,
+                    "selector": self.probe.upload_remove_selector(),
+                    "troubleshoot": "检查是否存在上传列表或删除按钮被权限隐藏",
+                },
+                url=content.page.url,
+            )
+            if self.report:
+                self.report.add_error(error)
+            raise error
+        for idx in range(remove_buttons.count()):
+            remove_buttons.nth(idx).click()
+        self._report_step("form.upload.clear", {"result": "clicked", "count": remove_buttons.count()})
+        self.waiter.loading_gone(timeout_ms=30000)
+        self._report_step("form.upload.clear", {"result": "cleared"})
+
+    def _file_input(self, content: Locator) -> Locator:
+        file_input = content.locator("input[type='file']")
+        if file_input.count() == 0:
+            file_input = content.locator(".el-upload input[type='file'], .ant-upload input[type='file']")
+        if file_input.count() == 0:
+            raise ActionFailedError(
+                "未找到文件上传输入框",
+                code="UPLOAD_INPUT_NOT_FOUND",
+                context={"control_type": self.control_type.value},
+                url=content.page.url,
+            )
+        return file_input.first
+
+    def _normalize_files(self, value: Any) -> List[str]:
+        if isinstance(value, (list, tuple, set)):
+            return [str(item) for item in value]
+        return [str(value)]
+
+
+class TreeSelectAdapter(BaseControlAdapter):
+    """
+    树选择控件适配器（TreeSelect/Cascader-like）。
+
+    适配 DOM:
+        - Element UI/Plus: .el-tree-select + .el-tree
+        - Ant Design: .ant-select-tree / .ant-tree
+        - 其他: 下拉面板内包含树节点
+
+    典型场景:
+        - 通过路径选择树节点（如 A/B/C）
+        - 读取当前选中节点文本
+
+    常见失败原因与排查:
+        - 面板未展开导致节点无法定位
+        - 远程树未加载完成
+        - 路径节点不存在或名称不一致
+    """
+
+    control_type = ControlType.TREE_SELECT
+
+    def detect(self, content: Locator) -> bool:
+        """
+        判断是否为树选择控件。
+
+        Args:
+            content: 字段内容区域。
+
+        Returns:
+            True/False。
+
+        Raises:
+            无显式异常。
+
+        示例:
+            if adapter.detect(content):
+                ...
+
+        排查点:
+            - 组件未渲染导致检测失败
+        """
+        return (
+            content.locator(".el-tree-select, .el-tree").count() > 0
+            or content.locator(".ant-select-tree, .ant-tree").count() > 0
+        )
+
+    def fill(self, content: Locator, value: Any) -> Any:
+        """
+        通过路径或节点文本选择树节点。
+
+        Args:
+            content: 字段内容区域。
+            value: 节点文本或路径（例如 A/B/C）。
+
+        Returns:
+            实际选择的文本。
+
+        Raises:
+            ActionFailedError: 节点不存在。
+
+        示例:
+            adapter.fill(content, "区域/华东/上海")
+
+        排查点:
+            - 面板未展开导致节点不可见
+            - 搜索未命中导致节点不可见
+        """
+        value_text = str(value).strip()
+        trigger = content.locator(".el-tree-select, .el-select, .ant-select").first
+        trigger.click()
+        panel = self._latest_visible_panel(
+            content.page,
+            self.probe.tree_dropdown_selector(),
+            panel_type="tree_select",
+        )
+        segments = [seg for seg in value_text.split("/") if seg]
+        search_input = panel.locator(self.probe.select_search_input_selector())
+        if search_input.count() == 0:
+            # 搜索框可能位于触发区域而非面板内，需回退到 content。
+            search_input = content.locator(self.probe.select_search_input_selector())
+        for idx, segment in enumerate(segments):
+            if search_input.count() > 0:
+                # 只有当控件支持搜索时才输入关键词，避免干扰树结构的层级展示。
+                search_input.first.fill(segment)
+            node = self._find_tree_node(panel, segment)
+            if node is None:
+                error = ActionFailedError(
+                    "未找到树节点",
+                    code="TREE_NODE_NOT_FOUND",
+                    context={"segment": segment, "value": value_text},
+                    url=content.page.url,
+                )
+                if self.report:
+                    self.report.add_error(error)
+                raise error
+            if idx < len(segments) - 1:
+                self._expand_node_if_needed(node)
+            else:
+                node.click()
+        self._report_step("form.tree_select.fill", {"value": value_text})
+        return value_text
+
+    def get(self, content: Locator) -> Any:
+        """
+        获取已选树节点文本。
+
+        Args:
+            content: 字段内容区域。
+
+        Returns:
+            文本或文本列表。
+
+        Raises:
+            无显式异常。
+
+        示例:
+            adapter.get(content) -> "上海"
+
+        排查点:
+            - 多选场景下返回列表
+        """
+        selected_tags = content.locator(
+            ".el-select__selected-item, .el-tag__content, .ant-select-selection-item, "
+            ".ant-select-selection-overflow-item"
+        )
+        values = []
+        for idx in range(selected_tags.count()):
+            text = (selected_tags.nth(idx).text_content() or "").strip()
+            if text:
+                values.append(text)
+        if len(values) <= 1:
+            return values[0] if values else ""
+        return values
+
+    def clear(self, content: Locator) -> None:
+        """
+        清空树选择。
+
+        Args:
+            content: 字段内容区域。
+
+        Returns:
+            None。
+
+        Raises:
+            无显式异常。
+
+        示例:
+            adapter.clear(content)
+
+        排查点:
+            - clear 图标不存在需改用 Backspace
+        """
+        clear_btn = content.locator(self.probe.select_clear_selector())
+        if clear_btn.count() > 0:
+            clear_btn.first.click()
+            self._report_step("form.tree_select.clear", {"result": "clicked"})
+            return
+        # 仅在没有 clear 图标时使用 Backspace，避免误清空其他字段。
+        input_box = content.locator(self.probe.select_search_input_selector())
+        if input_box.count() > 0:
+            input_box.first.click()
+            input_box.first.press("Backspace")
+            self._report_step("form.tree_select.clear", {"result": "backspace"})
+        else:
+            self._report_step("form.tree_select.clear", {"result": "noop"})
+
+    def _find_tree_node(self, panel: Locator, text: str) -> Optional[Locator]:
+        nodes = panel.locator(
+            "xpath=.//*[contains(@class,'el-tree-node__label') or contains(@class,'ant-tree-title')]"
+        )
+        for idx in range(nodes.count()):
+            node = nodes.nth(idx)
+            if (node.text_content() or "").strip() == text:
+                return node
+        return None
+
+    def _expand_node_if_needed(self, node: Locator) -> None:
+        expand_icon = node.locator(
+            "xpath=ancestor::*[contains(@class,'el-tree-node') or contains(@class,'ant-tree-node')][1]"
+            "//span[contains(@class,'el-tree-node__expand-icon') or contains(@class,'ant-tree-switcher')]"
+        )
+        if expand_icon.count() > 0:
+            class_name = expand_icon.first.get_attribute("class") or ""
+            is_expanded = "is-expanded" in class_name or "ant-tree-switcher_open" in class_name
+            # 仅在未展开时点击展开，避免重复点击导致折叠。
+            if not is_expanded:
+                expand_icon.first.click()
+
+
+class RemoteSelectAdapter(BaseControlAdapter):
+    """
+    远程/搜索/虚拟滚动 Select 适配器。
+
+    适配 DOM:
+        - Element UI/Plus: 可搜索 el-select + .el-select-dropdown__wrap
+        - Ant Design: 可搜索 ant-select + .rc-virtual-list
+        - 其他: 输入框具备 aria-autocomplete 且面板为虚拟列表
+
+    典型场景:
+        - 输入关键字后加载选项
+        - 虚拟滚动列表中选择选项
+
+    常见失败原因与排查:
+        - 面板未打开或选项加载超时
+        - 目标项不在当前可见窗口，需要滚动
+        - 远程搜索接口未返回匹配项
+    """
+
+    control_type = ControlType.REMOTE_SELECT
+
+    def detect(self, content: Locator) -> bool:
+        """
+        判断是否为远程/搜索/虚拟滚动 Select。
+
+        Args:
+            content: 字段内容区域。
+
+        Returns:
+            True/False。
+
+        Raises:
+            无显式异常。
+
+        示例:
+            if adapter.detect(content):
+                ...
+
+        排查点:
+            - 面板未渲染导致虚拟列表检测失败
+        """
+        has_select = content.locator(".el-select, .ant-select").count() > 0
+        has_search = content.locator(self.probe.select_search_input_selector()).count() > 0
+        has_virtual_panel = (
+            content.page.locator(".el-select-dropdown__wrap, .rc-virtual-list").count() > 0
+        )
+        return has_select and (has_search or has_virtual_panel)
+
+    def fill(self, content: Locator, value: Any) -> Any:
+        """
+        搜索并选择远程选项。
+
+        Args:
+            content: 字段内容区域。
+            value: 目标选项文本。
+
+        Returns:
+            实际选择文本。
+
+        Raises:
+            ActionFailedError: 选项未找到或加载超时。
+
+        示例:
+            adapter.fill(content, "华东区域")
+
+        排查点:
+            - 远程接口未返回数据
+            - 目标项不在当前视口需滚动
+        """
+        value_text = str(value).strip()
+        trigger = content.locator(".el-select, .ant-select").first
+        trigger.click()
+        panel = self._latest_visible_panel(
+            content.page,
+            self.probe.select_dropdown_selector(),
+            panel_type="remote_select",
+        )
+        search_input = content.locator(self.probe.select_search_input_selector())
+        if search_input.count() > 0:
+            search_input.first.fill(value_text)
+        self.waiter.until(
+            lambda: panel.locator(self.probe.select_option_selector()).count() > 0,
+            timeout_ms=8000,
+            reason="等待远程选项加载",
+        )
+        self._select_option_with_scroll(panel, value_text)
+        self._report_step("form.remote_select.fill", {"value": value_text})
+        return value_text
+
+    def get(self, content: Locator) -> Any:
+        """
+        获取当前选择的文本。
+
+        Args:
+            content: 字段内容区域。
+
+        Returns:
+            选中文本。
+
+        Raises:
+            无显式异常。
+
+        示例:
+            adapter.get(content) -> "华东区域"
+
+        排查点:
+            - 选中项使用标签模式需另行读取
+        """
+        text = content.locator(
+            ".el-select__selected-item, .ant-select-selection-item"
+        ).first.text_content()
+        return (text or "").strip()
+
+    def clear(self, content: Locator) -> None:
+        """
+        清空远程选择值。
+
+        Args:
+            content: 字段内容区域。
+
+        Returns:
+            None。
+
+        Raises:
+            无显式异常。
+
+        示例:
+            adapter.clear(content)
+
+        排查点:
+            - clear 图标不可用需使用 Backspace
+        """
+        clear_btn = content.locator(self.probe.select_clear_selector())
+        if clear_btn.count() > 0:
+            clear_btn.first.click()
+            self._report_step("form.remote_select.clear", {"result": "clicked"})
+            return
+        input_box = content.locator(self.probe.select_search_input_selector())
+        if input_box.count() > 0:
+            input_box.first.click()
+            input_box.first.press("Backspace")
+            self._report_step("form.remote_select.clear", {"result": "backspace"})
+        else:
+            self._report_step("form.remote_select.clear", {"result": "noop"})
+
+    def _select_option_with_scroll(self, panel: Locator, value_text: str) -> None:
+        start = time.time()
+        seen: List[str] = []
+        scroll_box = panel.locator(self.probe.select_scroll_container_selector())
+        while (time.time() - start) * 1000 < 10000:
+            options = panel.locator(self.probe.select_option_selector())
+            current = self._option_texts(options)
+            seen = list(dict.fromkeys(seen + current))[:20]
+            for idx in range(options.count()):
+                option = options.nth(idx)
+                text = (option.text_content() or "").strip()
+                if text == value_text:
+                    option.click()
+                    return
+            if scroll_box.count() == 0:
+                # 无滚动容器时只能基于当前可见选项判断，避免死循环。
+                break
+            prev_snapshot = current
+            scroll_box.first.evaluate("el => el.scrollBy(0, el.clientHeight)")
+            self._report_step(
+                "form.remote_select.scroll",
+                {"seen": seen, "reason": "option_not_in_view"},
+            )
+            # 等待列表更新，避免滚动过快导致选项未刷新。
+            self.waiter.until(
+                lambda: self._option_texts(panel.locator(self.probe.select_option_selector()))
+                != prev_snapshot,
+                timeout_ms=800,
+                interval_ms=100,
+                reason="等待虚拟列表刷新",
+            )
+        error = ActionFailedError(
+            "远程选项未找到",
+            code="REMOTE_SELECT_OPTION_NOT_FOUND",
+            context={"value": value_text, "seen": seen},
+            url=panel.page.url,
+        )
+        if self.report:
+            self.report.add_error(error)
+        raise error
+
+    def _option_texts(self, options: Locator) -> List[str]:
+        texts = []
+        for idx in range(options.count()):
+            text = (options.nth(idx).text_content() or "").strip()
+            if text:
+                texts.append(text)
+        return texts
+
+
 class FormUtils:
     """
     表单操作中心。
@@ -269,12 +1549,28 @@ class FormUtils:
         self.probe = probe
         self.report = report
         self._adapters = [
-            InputAdapter(),
-            SelectAdapter(),
-            DatePickerAdapter(),
-            DictSelectAdapter(),
-            JsonInputAdapter(),
+            adapter(
+                waiter=self.waiter,
+                probe=self.probe,
+                report=self.report,
+            )
+            for adapter in self.ADAPTERS
         ]
+
+    ADAPTERS = [
+        RadioAdapter,
+        CheckboxAdapter,
+        SwitchAdapter,
+        NumberInputAdapter,
+        UploadAdapter,
+        TreeSelectAdapter,
+        RemoteSelectAdapter,
+        SelectAdapter,
+        DatePickerAdapter,
+        DictSelectAdapter,
+        JsonInputAdapter,
+        InputAdapter,
+    ]
 
     def extract_fields(self, root: Locator) -> List[FieldMeta]:
         """
@@ -334,7 +1630,13 @@ class FormUtils:
         """
         content = self._locate_content(root, label, strict=strict)
         control_type = self.detect_control(content)
-        actual = self.fill_content(content, value, control_type=control_type)
+        try:
+            actual = self.fill_content(content, value, control_type=control_type)
+        except Exception as exc:
+            if self.report:
+                self.report.add_field_action("fill", label, value, control_type.value, "fail")
+                self.report.add_error(exc)
+            raise
         if self.report:
             self.report.add_field_action("fill", label, actual, control_type.value, "success")
         return actual
@@ -353,7 +1655,13 @@ class FormUtils:
         """
         content = self._locate_content(root, label, strict=strict)
         control_type = self.detect_control(content)
-        value = self._adapter(control_type).get(content)
+        try:
+            value = self._adapter(control_type).get(content)
+        except Exception as exc:
+            if self.report:
+                self.report.add_field_action("get", label, "", control_type.value, "fail")
+                self.report.add_error(exc)
+            raise
         if self.report:
             self.report.add_field_action("get", label, value, control_type.value, "success")
         return value
@@ -369,7 +1677,13 @@ class FormUtils:
         """
         content = self._locate_content(root, label, strict=strict)
         control_type = self.detect_control(content)
-        self._adapter(control_type).clear(content)
+        try:
+            self._adapter(control_type).clear(content)
+        except Exception as exc:
+            if self.report:
+                self.report.add_field_action("clear", label, "", control_type.value, "fail")
+                self.report.add_error(exc)
+            raise
         if self.report:
             self.report.add_field_action("clear", label, "", control_type.value, "success")
 

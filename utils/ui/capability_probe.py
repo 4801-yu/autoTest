@@ -74,6 +74,192 @@ class CapabilityProbe:
         """是否存在 loading mask。"""
         return self.page.locator(".el-loading-mask, .vxe-loading, .ant-spin").count() > 0
 
+    def is_ant_design(self) -> bool:
+        """
+        判断当前页面是否存在 Ant Design 组件。
+
+        Args:
+            无。
+
+        Returns:
+            True/False。
+
+        Raises:
+            无显式异常。
+
+        示例:
+            if probe.is_ant_design():
+                ...
+
+        排查点:
+            - 页面使用自定义样式导致类名被覆盖
+            - Ant 组件按需加载未渲染到 DOM
+        """
+        return self.page.locator(".ant-select, .ant-table, .ant-form, .ant-modal").count() > 0
+
+    def select_dropdown_selector(self) -> str:
+        """
+        获取 Select 下拉面板选择器。
+
+        Args:
+            无。
+
+        Returns:
+            选择器字符串。
+
+        Raises:
+            无显式异常。
+
+        示例:
+            panel = page.locator(probe.select_dropdown_selector())
+
+        排查点:
+            - 下拉面板为自定义渲染导致选择器不匹配
+            - 面板未处于可见状态导致定位失败
+        """
+        return ".el-select-dropdown:visible, .ant-select-dropdown:visible"
+
+    def tree_dropdown_selector(self) -> str:
+        """
+        获取 TreeSelect 下拉面板选择器。
+
+        Args:
+            无。
+
+        Returns:
+            选择器字符串。
+
+        Raises:
+            无显式异常。
+
+        示例:
+            panel = page.locator(probe.tree_dropdown_selector())
+
+        排查点:
+            - 组件面板未展开或被遮挡
+            - 使用自定义树组件导致选择器不匹配
+        """
+        return (
+            ".el-tree-select__popper:visible, .el-select-dropdown:visible, "
+            ".ant-select-dropdown:visible"
+        )
+
+    def select_option_selector(self) -> str:
+        """
+        获取 Select 选项选择器。
+
+        Args:
+            无。
+
+        Returns:
+            选择器字符串。
+
+        Raises:
+            无显式异常。
+
+        示例:
+            options = panel.locator(probe.select_option_selector())
+
+        排查点:
+            - 选项通过自定义 slot 渲染导致类名变化
+            - 虚拟列表内选项不在可视区域
+        """
+        return ".el-select-dropdown__item, .ant-select-item-option, .ant-select-item-option-content"
+
+    def select_search_input_selector(self) -> str:
+        """
+        获取 Select 搜索输入框选择器。
+
+        Args:
+            无。
+
+        Returns:
+            选择器字符串。
+
+        Raises:
+            无显式异常。
+
+        示例:
+            input_box = content.locator(probe.select_search_input_selector())
+
+        排查点:
+            - 组件禁止搜索导致输入框不存在
+            - 输入框被隐藏在 trigger 内部
+        """
+        return (
+            "input[role='combobox'], input[aria-autocomplete], "
+            ".el-select input, .ant-select-selection-search-input"
+        )
+
+    def select_clear_selector(self) -> str:
+        """
+        获取 Select 清除按钮选择器。
+
+        Args:
+            无。
+
+        Returns:
+            选择器字符串。
+
+        Raises:
+            无显式异常。
+
+        示例:
+            clear_btn = content.locator(probe.select_clear_selector())
+
+        排查点:
+            - 组件未开启可清除配置（clearable）
+            - 清除按钮被自定义样式替换
+        """
+        return ".el-icon-circle-close, .el-icon-close, .ant-select-clear, .anticon-close-circle"
+
+    def select_scroll_container_selector(self) -> str:
+        """
+        获取 Select 虚拟滚动容器选择器。
+
+        Args:
+            无。
+
+        Returns:
+            选择器字符串。
+
+        Raises:
+            无显式异常。
+
+        示例:
+            scroll_box = panel.locator(probe.select_scroll_container_selector())
+
+        排查点:
+            - 组件未启用虚拟滚动导致容器不存在
+            - 容器高度为 0 造成无法滚动
+        """
+        return ".el-select-dropdown__wrap, .rc-virtual-list-holder, .rc-virtual-list"
+
+    def upload_remove_selector(self) -> str:
+        """
+        获取上传列表删除按钮选择器。
+
+        Args:
+            无。
+
+        Returns:
+            选择器字符串。
+
+        Raises:
+            无显式异常。
+
+        示例:
+            remove_btns = content.locator(probe.upload_remove_selector())
+
+        排查点:
+            - 上传列表未渲染
+            - 删除按钮被权限隐藏
+        """
+        return (
+            ".el-upload-list__item-delete, .el-upload-list__item .el-icon-close, "
+            ".ant-upload-list-item-card-actions button, .ant-upload-list-item .anticon-delete"
+        )
+
     def locate_table_root(self) -> Optional[Locator]:
         """
         定位表格根节点。
