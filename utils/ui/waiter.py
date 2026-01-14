@@ -170,12 +170,22 @@ class Waiter:
         Returns:
             dialog 根节点 Locator。
         """
+        def _visible_dialogs() -> Locator:
+            # 必须包含常见弹窗根节点，且仅保留可见项，避免集合 locator 造成操作歧义。
+            selector = (
+                ".el-dialog:visible, .el-overlay-dialog:visible, "
+                ".el-message-box:visible, .overlay-message-box:visible, "
+                ".ant-modal:visible, [role='dialog']:visible"
+            )
+            return self.page.locator(selector)
+
         self.until(
-            lambda: self.finder.dialog().count() > 0,
+            lambda: _visible_dialogs().count() > 0,
             timeout_ms=timeout_ms,
             reason="等待弹窗出现",
         )
-        return self.finder.dialog()
+        # 取最后一个可见弹窗作为“顶层”，通常对应最新打开或视觉最上层的弹窗。
+        return _visible_dialogs().last
 
     def table_ready(self, timeout_ms: int = 30000) -> None:
         """

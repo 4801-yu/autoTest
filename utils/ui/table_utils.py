@@ -33,6 +33,7 @@ class ColumnMeta:
 
     name: str
     index: int
+    key: Optional[str] = None
 
 
 class TableUtils:
@@ -72,13 +73,7 @@ class TableUtils:
             ColumnMeta 列表。
         """
         self.waiter.table_ready()
-        headers = self._header_cells()
-        columns: List[ColumnMeta] = []
-        for idx in range(headers.count()):
-            text = (headers.nth(idx).text_content() or "").strip()
-            if not text:
-                text = f"COL_{idx}"
-            columns.append(ColumnMeta(name=text, index=idx))
+        columns = self._collect_columns()
         if self.report:
             self.report.add_table_snapshot([c.name for c in columns], [])
         return columns
@@ -101,10 +96,12 @@ class TableUtils:
             count = min(count, limit)
         for row_idx in range(count):
             row = rows.nth(row_idx)
-            cells = row.locator("td, .vxe-body--column")
+            cells = self._data_cells(row)
+            if any(col.key is None for col in columns):
+                self._ensure_cell_alignment(columns, cells, row_idx)
             row_data: Dict[str, Any] = {}
             for col in columns:
-                cell = cells.nth(col.index)
+                cell = self._cell_by_column(row, cells, col)
                 value = (cell.text_content() or "").strip()
                 row_data[col.name] = value
             data.append(row_data)
@@ -220,3 +217,158 @@ class TableUtils:
         return self.page.locator(
             ".el-table__body-wrapper tbody tr, .ant-table-tbody tr, table tbody tr"
         )
+
+    def _collect_columns(self) -> List[ColumnMeta]:
+        """
+        解析表头列并输出稳定的列元信息。
+
+        Returns:
+            ColumnMeta 列表。
+        """
+        headers = self._header_cells()
+        columns: List[ColumnMeta] = []
+        for idx in range(headers.count()):
+            cell = headers.nth(idx)
+            raw_text = (cell.text_content() or "").strip()
+            label = self._normalize_header(raw_text)
+            key = self._extract_column_key(cell)
+            if self._is_utility_column(cell, label):
+                continue
+            if not label:
+                label = f"COL_{len(columns)}"
+            columns.append(ColumnMeta(name=label, index=len(columns), key=key))
+        return columns
+
+    def _normalize_header(self, text: str) -> str:
+        """规范化表头文本，压缩空白。"""
+        return " ".join(text.split()).strip()
+
+    def _extract_column_key(self, cell: Locator) -> Optional[str]:
+        """
+        提取表头与数据列可共享的 key，用于稳定绑定。
+
+        Returns:
+            key 字符串或 None。
+        """
+        candidates = ["data-colid", "colid", "data-field", "field", "data-column-id"]
+        for attr in candidates:
+            value = cell.get_attribute(attr)
+            if value:
+                return value.strip()
+        return None
+
+    def _is_utility_column(self, cell: Locator, label: str) -> bool:
+        """
+        判断是否为选择/序号等辅助列。
+
+        Args:
+            cell: 表头单元格。
+            label: 规范化后的表头文本。
+        """
+        class_name = (cell.get_attribute("class") or "").lower()
+        utility_tokens = [
+            "col--checkbox",
+            "col--seq",
+            "col--radio",
+            "selection",
+            "checkbox",
+            "index",
+            "ant-table-selection-column",
+        ]
+        if any(token in class_name for token in utility_tokens):
+            return True
+        return label == ""
+
+    def _data_cells(self, row: Locator) -> List[Locator]:
+        """
+        获取行内可用的数据单元格列表（已剔除选择/序号列）。
+
+        Args:
+            row: 行 Locator。
+
+        Returns:
+            Locator 列表。
+        """
+        cells = row.locator("td, .vxe-body--column")
+        data_cells: List[Locator] = []
+        for idx in range(cells.count()):
+            cell = cells.nth(idx)
+            class_name = (cell.get_attribute("class") or "").lower()
+            if any(
+                token in class_name
+                for token in ["col--checkbox", "col--seq", "col--radio", "selection", "checkbox", "index"]
+            ):
+                continue
+            data_cells.append(cell)
+        return data_cells
+
+    def _cell_by_column(self, row: Locator, cells: List[Locator], column: ColumnMeta) -> Locator:
+        """
+        根据 ColumnMeta 获取对应单元格。
+
+        Args:
+            row: 行 Locator。
+            cells: 过滤后的数据单元格列表。
+            column: 列元信息。
+
+        Returns:
+            单元格 Locator。
+        """
+        if column.key:
+            cell = self._cell_by_key(row, column.key)
+            if cell:
+                return cell
+            raise AssertionFailedError(
+                f"表格列 key 未匹配到数据单元格: {column.key}",
+                code="TABLE_COLUMN_KEY_MISMATCH",
+                context={"column": column.name, "key": column.key},
+                url=self.page.url,
+            )
+        return cells[column.index]
+
+    def _cell_by_key(self, row: Locator, key: str) -> Optional[Locator]:
+        """
+        在行内使用 key 定位单元格。
+
+        Args:
+            row: 行 Locator。
+            key: 列 key。
+
+        Returns:
+            单元格 Locator 或 None。
+        """
+        selector = (
+            f"[data-colid='{key}'], [colid='{key}'], [data-field='{key}'], "
+            f"[field='{key}'], [data-column-id='{key}']"
+        )
+        cell = row.locator(selector)
+        if cell.count() > 0:
+            return cell.first
+        return None
+
+    def _ensure_cell_alignment(
+        self, columns: List[ColumnMeta], cells: List[Locator], row_idx: int
+    ) -> None:
+        """
+        校验表头与数据单元格数量一致，避免错位。
+
+        Args:
+            columns: 列元信息列表。
+            cells: 行内数据单元格列表。
+            row_idx: 行索引。
+
+        Raises:
+            AssertionFailedError: 数量不一致导致潜在错位。
+        """
+        if len(cells) != len(columns):
+            raise AssertionFailedError(
+                "表头列数与行单元格数量不一致，可能导致错位",
+                code="TABLE_COLUMN_MISMATCH",
+                context={
+                    "columns": [col.name for col in columns],
+                    "column_count": len(columns),
+                    "cell_count": len(cells),
+                    "row_index": row_idx,
+                },
+                url=self.page.url,
+            )

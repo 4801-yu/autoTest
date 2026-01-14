@@ -96,12 +96,16 @@ class ReportContext:
         if message:
             self.soft_fails.append(message)
 
-    def add_error(self, error: Union[str, UIAutomationError]) -> None:
+    def add_error(self, error: Union[str, Exception, UIAutomationError]) -> None:
         """
-        记录错误信息。
+        记录错误信息（统一异常出口）。
 
         Args:
-            error: UIAutomationError 或字符串。
+            error: UIAutomationError、Exception 或字符串。
+
+        说明:
+            - UIAutomationError 会保留 code/context/url 等诊断字段。
+            - 普通异常则记录 message 字符串。
         """
         if isinstance(error, UIAutomationError):
             self.errors.append(
@@ -117,13 +121,28 @@ class ReportContext:
             self.errors.append({"message": str(error)})
 
     def add_step(self, name: str, data: Dict[str, Any]) -> None:
-        """记录步骤信息。"""
+        """
+        记录步骤信息。
+
+        Args:
+            name: 步骤名称。
+            data: 诊断数据（键值对）。
+        """
         self.steps.append({"name": name, "data": data})
 
     def add_field_action(
         self, action: str, label: str, value: Any, control_type: str, result: str
     ) -> None:
-        """记录表单字段动作。"""
+        """
+        记录表单字段动作。
+
+        Args:
+            action: 动作名（fill/get/clear）。
+            label: 字段标签。
+            value: 目标或实际值。
+            control_type: 控件类型。
+            result: 结果标记（success/fail）。
+        """
         self.steps.append(
             {
                 "type": "field",
@@ -136,15 +155,35 @@ class ReportContext:
         )
 
     def add_table_snapshot(self, columns: List[str], rows_preview: List[Dict[str, Any]]) -> None:
-        """记录表格快照。"""
+        """
+        记录表格快照。
+
+        Args:
+            columns: 列名列表。
+            rows_preview: 预览行数据（通常取前 3 行）。
+        """
         self.tables.append({"columns": columns, "rows_preview": rows_preview})
 
     def add_dialog_action(self, title: str, action: str, detail: Dict[str, Any]) -> None:
-        """记录弹窗操作。"""
+        """
+        记录弹窗操作。
+
+        Args:
+            title: 弹窗标题。
+            action: 动作名。
+            detail: 详细信息。
+        """
         self.dialogs.append({"title": title, "action": action, "detail": detail})
 
     def add_notification(self, title: str, message: str, level: str) -> None:
-        """记录通知信息。"""
+        """
+        记录通知信息。
+
+        Args:
+            title: 通知标题。
+            message: 通知内容。
+            level: 通知级别（info/warn/error）。
+        """
         self.notifications.append({"title": title, "message": message, "level": level})
 
     def add_artifact(self, path: Path) -> None:

@@ -62,12 +62,9 @@ class Notification:
             标题文本或 None。
         """
         self._wait_notification(timeout_ms)
-        locator = self.page.locator(
-            ".el-notification__title, .el-message__title, .ant-notification-notice-message"
-        )
-        if locator.count() == 0:
+        title = self._read_title()
+        if title is None:
             return None
-        title = locator.first.text_content() or ""
         if self.report:
             self.report.add_notification(title=title, message="", level="info")
         return title.strip()
@@ -83,12 +80,9 @@ class Notification:
             文本或 None。
         """
         self._wait_notification(timeout_ms)
-        locator = self.page.locator(
-            ".el-notification__content, .el-message__content, .ant-notification-notice-description"
-        )
-        if locator.count() == 0:
+        message = self._read_message()
+        if message is None:
             return None
-        message = locator.first.text_content() or ""
         if self.report:
             self.report.add_notification(title="", message=message, level="info")
         return message.strip()
@@ -105,11 +99,12 @@ class Notification:
             ActionFailedError: 未出现成功提示。
         """
         def _has_success() -> bool:
-            message = self.latest_message(timeout_ms=1000) or ""
-            title = self.latest_title(timeout_ms=1000) or ""
+            message = self._read_message() or ""
+            title = self._read_title() or ""
             return keyword in message or keyword in title
 
         try:
+            self._wait_notification(timeout_ms)
             self.waiter.until(_has_success, timeout_ms=timeout_ms, reason="等待成功通知")
         except Exception as exc:
             error = ActionFailedError(
@@ -133,18 +128,52 @@ class Notification:
             错误文案或 None。
         """
         def _has_error() -> bool:
-            title = self.latest_title(timeout_ms=500) or ""
-            message = self.latest_message(timeout_ms=500) or ""
+            title = self._read_title() or ""
+            message = self._read_message() or ""
             return "失败" in title or "错误" in title or "失败" in message or "错误" in message
 
         try:
+            self._wait_notification(timeout_ms)
             self.waiter.until(_has_error, timeout_ms=timeout_ms, reason="等待错误通知")
         except Exception:
             return None
-        return self.latest_message(timeout_ms=500)
+        return self._read_message()
 
     def _wait_notification(self, timeout_ms: int) -> None:
-        """等待通知容器出现。"""
+        """
+        等待通知容器出现（只在入口调用一次，避免轮询阻塞）。
+
+        Args:
+            timeout_ms: 超时时间。
+        """
         self.page.locator(
             ".el-notification, .el-message, .ant-notification"
         ).first.wait_for(timeout=timeout_ms)
+
+    def _read_title(self) -> Optional[str]:
+        """
+        非阻塞读取通知标题。
+
+        Returns:
+            标题文本或 None。
+        """
+        locator = self.page.locator(
+            ".el-notification__title, .el-message__title, .ant-notification-notice-message"
+        )
+        if locator.count() == 0:
+            return None
+        return (locator.first.text_content() or "").strip()
+
+    def _read_message(self) -> Optional[str]:
+        """
+        非阻塞读取通知内容。
+
+        Returns:
+            文本或 None。
+        """
+        locator = self.page.locator(
+            ".el-notification__content, .el-message__content, .ant-notification-notice-description"
+        )
+        if locator.count() == 0:
+            return None
+        return (locator.first.text_content() or "").strip()

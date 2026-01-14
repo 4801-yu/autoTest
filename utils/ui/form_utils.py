@@ -15,6 +15,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import Enum
 from typing import Any, Dict, List, Optional
+import re
 
 from playwright.sync_api import Locator, Page
 
@@ -72,6 +73,35 @@ class BaseControlAdapter:
         """清空控件。"""
         content.fill("")
 
+    def _latest_visible_panel(self, page: Page, selector: str, *, panel_type: str) -> Locator:
+        """
+        获取最新打开的可见下拉面板。
+
+        Args:
+            page: Playwright Page 实例。
+            selector: 面板选择器（需包含 :visible 过滤）。
+            panel_type: 面板类型标签，用于诊断。
+
+        Returns:
+            面板 Locator（单个）。
+
+        Raises:
+            ElementNotFoundError: 未找到可见面板。
+        """
+        panels = page.locator(selector)
+        try:
+            panels.first.wait_for(state="visible", timeout=1500)
+        except Exception:
+            pass
+        if panels.count() == 0:
+            raise ElementNotFoundError(
+                "未找到可见下拉面板",
+                code="DROPDOWN_PANEL_NOT_FOUND",
+                context={"panel_type": panel_type, "selector": selector},
+                url=page.url,
+            )
+        return panels.last
+
 
 class InputAdapter(BaseControlAdapter):
     """输入框适配器：input/textarea。"""
@@ -103,15 +133,30 @@ class SelectAdapter(BaseControlAdapter):
     def fill(self, content: Locator, value: Any) -> Any:
         trigger = content.locator(".el-select, .ant-select").first
         trigger.click()
-        option = content.page.locator(
-            f"xpath=//li[contains(@class,'el-select-dropdown__item')][normalize-space()='{value}']"
+        panel = self._latest_visible_panel(
+            content.page,
+            ".el-select-dropdown:visible, .ant-select-dropdown:visible",
+            panel_type="select",
+        )
+        value_text = str(value)
+        option = panel.locator(
+            "xpath=.//li[contains(@class,'el-select-dropdown__item')][normalize-space()="
+            f"'{value_text}']"
         )
         if option.count() == 0:
-            option = content.page.locator(
-                f"xpath=//div[contains(@class,'ant-select-item-option')][normalize-space()='{value}']"
+            option = panel.locator(
+                "xpath=.//div[contains(@class,'ant-select-item-option')][normalize-space()="
+                f"'{value_text}']"
+            )
+        if option.count() == 0:
+            raise ElementNotFoundError(
+                f"未找到下拉选项: {value_text}",
+                code="SELECT_OPTION_NOT_FOUND",
+                context={"value": value_text, "panel": "select"},
+                url=content.page.url,
             )
         option.first.click()
-        return value
+        return value_text
 
     def get(self, content: Locator) -> Any:
         text = content.locator(
@@ -151,9 +196,22 @@ class DictSelectAdapter(BaseControlAdapter):
     def fill(self, content: Locator, value: Any) -> Any:
         trigger = content.locator(".el-cascader").first
         trigger.click()
-        option = content.page.locator(f"xpath=//li[normalize-space()='{value}']")
+        panel = self._latest_visible_panel(
+            content.page,
+            ".el-cascader__dropdown:visible, .el-cascader-panel:visible",
+            panel_type="cascader",
+        )
+        value_text = str(value)
+        option = panel.locator(f"xpath=.//li[normalize-space()='{value_text}']")
+        if option.count() == 0:
+            raise ElementNotFoundError(
+                f"未找到级联选项: {value_text}",
+                code="CASCADER_OPTION_NOT_FOUND",
+                context={"value": value_text, "panel": "cascader"},
+                url=content.page.url,
+            )
         option.first.click()
-        return value
+        return value_text
 
     def get(self, content: Locator) -> Any:
         label = content.locator(".el-cascader__label").first.text_content()
@@ -175,8 +233,11 @@ class JsonInputAdapter(BaseControlAdapter):
         return value
 
     def get(self, content: Locator) -> Any:
-        target = content.locator("textarea, [contenteditable='true']").first
-        return target.input_value()
+        text_target = content.locator("input, textarea")
+        if text_target.count() > 0:
+            return text_target.first.input_value()
+        editable = content.locator("[contenteditable='true']").first
+        return (editable.evaluate("el => el.innerText") or "").strip()
 
 
 class FormUtils:
@@ -229,7 +290,10 @@ class FormUtils:
         items = root.locator(".el-form-item, .ant-form-item, .form-item")
         for i in range(items.count()):
             item = items.nth(i)
-            label = (item.locator(".el-form-item__label, .ant-form-item-label").text_content() or "").strip()
+            label_raw = (
+                item.locator(".el-form-item__label, .ant-form-item-label").text_content() or ""
+            ).strip()
+            label = self._normalize_label(label_raw)
             if not label:
                 continue
             content = item.locator(".el-form-item__content, .ant-form-item-control, .form-item__content")
@@ -251,7 +315,8 @@ class FormUtils:
                 )
             )
         if self.report:
-            self.report.add_fields("form", [f.label for f in fields])
+            labels = [f.label for f in fields]
+            self.report.add_step("form.extract_fields", {"labels": labels, "count": len(labels)})
         return fields
 
     def fill(self, root: Locator, label: str, value: Any, *, strict: bool = True) -> Any:
@@ -369,12 +434,31 @@ class FormUtils:
         return self._adapters[0]
 
     def _locate_content(self, root: Locator, label: str, *, strict: bool) -> Locator:
-        """定位字段内容区域。"""
+        """
+        定位字段内容区域。
+
+        Args:
+            root: 表单根节点。
+            label: 字段标签。
+            strict: 是否严格匹配。
+
+        Returns:
+            字段内容区域 Locator。
+
+        Raises:
+            ElementNotFoundError: 未找到字段。
+        """
         items = root.locator(".el-form-item, .ant-form-item, .form-item")
+        expected = self._normalize_label(label)
         for i in range(items.count()):
             item = items.nth(i)
-            label_text = (item.locator(".el-form-item__label, .ant-form-item-label").text_content() or "").strip()
-            if label_text == label or (not strict and label in label_text):
+            label_raw = (
+                item.locator(".el-form-item__label, .ant-form-item-label").text_content() or ""
+            ).strip()
+            label_text = self._normalize_label(label_raw)
+            if label_text == expected or (
+                not strict and (expected in label_text or label_text in expected)
+            ):
                 return item.locator(".el-form-item__content, .ant-form-item-control, .form-item__content")
         error = ElementNotFoundError(
             f"未找到表单字段: {label}",
@@ -385,3 +469,19 @@ class FormUtils:
         if self.report:
             self.report.add_error(error)
         raise error
+
+    def _normalize_label(self, text: str) -> str:
+        """
+        规范化标签文本，清理冒号与必填标记。
+
+        Args:
+            text: 原始文本。
+
+        Returns:
+            清理后的标签。
+        """
+        cleaned = " ".join(text.split())
+        cleaned = re.sub(r"^[\\s*]+", "", cleaned)
+        cleaned = cleaned.replace("*", "").strip()
+        cleaned = re.sub(r"[\\s:：]+$", "", cleaned)
+        return cleaned.strip()
