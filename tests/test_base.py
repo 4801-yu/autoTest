@@ -1,17 +1,28 @@
 """
-BaseTest - 测试基础类（依赖 pytest fixture）
+BaseTest - 测试编排基类（最终形态）
 
-核心优化点：
-1) 导航策略：优先 query_path(URL) 直达；若未到目标页，再回退菜单点击并可重试。
-2) 更稳健的“是否到达目标页”判定：URL + 页面锚点双校验。
-3) _navigate_to_page 点击链路更健壮：可见性过滤、scroll into view、点击重试、等待加载。
-4) 统一等待：wait_for_loading / wait_for_ready_anchor。
+职责边界（强制）：
+- BaseTest 只负责“测试编排与导航”。
+- 所有 UI 语义能力（等待/表单/弹窗/查询/表格/通知/能力探测）必须委托给注入对象：
+  Waiter / FormUtils / ElementFinder / DialogUtils / QueryPanel / TableUtils / Notification / CapabilityProbe。
+- BaseTest 不允许运行时兜底 new 工具类；fixture 注入缺失必须显式报错。
+
+稳定性策略：
+- 导航判定：URL 匹配 +（QueryPanel root 可见 或 Table root 可见），不再用 button 等宽 anchor。
+- 菜单点击：限定在菜单 root 内；优先使用 Element UI/Plus 的 menu-title 结构点击；同名优先点击可见且更深层级的候选。
+- 等待策略：全部走 Waiter（避免 networkidle 卡住 SPA）。
+
+报告策略：
+- 关键步骤、异常写入 ReportContext。
+- 失败截图由 conftest 的 pytest_runtest_makereport 统一处理；BaseTest 仅提供“业务步骤截图”入口（可选）。
 """
+
+from __future__ import annotations
 
 import time
 from datetime import datetime
 from pathlib import Path
-from typing import Optional, Dict, Any, Tuple, List
+from typing import Any, Dict, Optional, Tuple
 
 import pytest
 from playwright.sync_api import Page, Locator
@@ -20,415 +31,431 @@ from config.settings import settings
 from config.test_config import test_config
 from utils.logger import get_logger
 from utils.helpers import write_json
-from utils.ui import DialogUtils, Notification, TableUtils, Waiter
 
 logger = get_logger("TestBase")
 
 
 class BaseTest:
-    """测试基础类 - 所有测试类的基类"""
-
-    # pytest fixture 注入
+    # ===== 由 conftest 注入（不要在 BaseTest 内 new）=====
     page: Page
-    finder: Any  # ElementFinder
+    probe: Any
+    finder: Any
     waiter: Any
     form_utils: Any
     dialog_utils: Any
-    table_utils: Any
     query_panel: Any
+    table_utils: Any
     notification: Any
+    report_ctx: Any
     login_page: Any
 
     LOGIN_REQUIRED = False
 
-    front_end_url = settings.front_end_url
-    back_end_url = settings.back_end_url
-
-    # --------- 可调常量（建议集中管理）---------
-    _MENU_ROOT_SELECTOR = ".el-menu"
-    _LOADING_MASK_SELECTOR = ".el-loading-mask, .vxe-loading"
-    _READY_ANCHOR_SELECTOR = "button, .vxe-table, .el-table"
-    _DEFAULT_GOTO_TIMEOUT_MS = 15000
-    _DEFAULT_NAV_RETRIES = 2  # 菜单整链路重试次数（不是单次点击重试）
+    # 菜单根（Element/Ant 通用）
+    _MENU_ROOT = ".el-menu, .ant-menu"
+    _GOTO_TIMEOUT_MS = 15000
 
     def setup_method(self, method):
-        """每个测试方法前的设置"""
-        test_name = method.__name__
-        self.start_time = time.time()
-        logger.info(f"开始测试: {test_name}")
+        self._ensure_injected()
+        self._start_time = time.time()
+        logger.info(f"开始测试: {method.__name__}")
 
-        # 登录系统（可选）
         if getattr(self, "LOGIN_REQUIRED", False):
             self.login()
 
     def teardown_method(self, method):
-        """每个测试方法后的清理"""
-        test_name = method.__name__
-        elapsed = time.time() - self.start_time
+        elapsed = time.time() - getattr(self, "_start_time", time.time())
+        logger.info(f"测试完成: {method.__name__}，耗时: {elapsed:.2f}s")
 
-        # 成功截图
-        if test_config.SCREENSHOT.get("on_success", True):
-            self._take_screenshot(test_name)
+        # 成功截图默认关闭；失败截图由 conftest 统一处理
+        if test_config.SCREENSHOT.get("on_success", False):
+            self.capture_artifact(f"success_{method.__name__}", full_page=True)
 
-        logger.info(f"测试完成: {test_name}，耗时: {elapsed:.2f}s")
+    # ------------------------- 注入校验 -------------------------
+    def _ensure_injected(self) -> None:
+        required = [
+            "page",
+            "probe",
+            "finder",
+            "waiter",
+            "dialog_utils",
+            "query_panel",
+            "table_utils",
+            "notification",
+            "report_ctx",
+        ]
+        missing = [k for k in required if not hasattr(self, k) or getattr(self, k) is None]
+        if missing:
+            raise RuntimeError(
+                f"BaseTest 缺少 fixture 注入: {missing}. "
+                f"请检查 tests/conftest.py 的 inject_page_objects."
+            )
 
-    # ---------------- 页面操作 ----------------
+    # ------------------------- 登录 -------------------------
+    def login(self, username: Optional[str] = None, password: Optional[str] = None):
+        if not getattr(self, "login_page", None):
+            raise RuntimeError("login_page fixture 未注入")
+        return self.login_page.login(username, password)
+
+    # ------------------------- 导航 -------------------------
     def navigate_to_home(self) -> bool:
-        """导航到首页"""
+        """
+        导航到首页（仅在需要时调用）。
+        不使用 networkidle 作为唯一条件，改为 Waiter 语义等待。
+        """
         try:
-            self.page.goto(settings.front_end_url, wait_until="domcontentloaded")
-            self.page.wait_for_load_state("networkidle")
-            logger.info(f"已导航到首页: {settings.front_end_url}")
+            self.page.goto(settings.front_end_url, wait_until="domcontentloaded", timeout=self._GOTO_TIMEOUT_MS)
+            self.waiter.page_ready(timeout_ms=self._GOTO_TIMEOUT_MS)
+            self.waiter.loading_gone(timeout_ms=min(8000, self._GOTO_TIMEOUT_MS))
+            self.report_ctx.add_step("navigate.home", {"url": settings.front_end_url})
             return True
-        except Exception as e:
-            logger.error(f"导航到首页失败: {e}")
+        except Exception as exc:
+            self._report_error("navigate.home.failed", exc, {"url": settings.front_end_url})
             return False
 
     def navigate_to(
         self,
         menu_path: Tuple[str, ...],
         query_path: Optional[str] = None,
-        retries: Optional[int] = None,
+        retries: int = 2,
     ) -> bool:
         """
-        智能导航（兼容旧签名）：
-        1) 若传 query_path：优先 URL 直达并校验；
-        2) 若未到目标页：再走菜单点击链路（支持整链路重试）。
+        智能导航：
+        - query_path 存在：优先 URL 直达
+        - 不确认到达：回退菜单逐级点击
+        - 支持重试（默认 2 次）
         """
         if not menu_path:
-            logger.error("navigate_to: menu_path 为空")
+            self._report_error("navigate.invalid", RuntimeError("menu_path 为空"), {})
             return False
 
-        retries = self._DEFAULT_NAV_RETRIES if retries is None else max(1, int(retries))
+        retries = max(1, int(retries))
 
-        # 1) 优先 URL/查询 path
+        # 1) URL 直达优先
         if query_path:
             if self._goto_by_query_path(query_path):
-                logger.info(f"已通过 query_path 直达: {query_path}")
-                return True
-            logger.warning(f"query_path 直达未确认到达，回退菜单导航: {query_path}")
-
-        # 2) 回退菜单点击（整链路重试）
-        for attempt in range(1, retries + 1):
-            ok = self._navigate_to_page(menu_path)
-            if ok:
-                if not query_path or self._is_on_target_page(query_path):
-                    logger.info(f"已导航到: {' > '.join(menu_path)}")
-                    return True
-                logger.warning(
-                    f"菜单导航完成，但未确认到达 query_path，attempt={attempt}/{retries}"
+                self.report_ctx.add_step(
+                    "navigate.goto.ok",
+                    {"menu_path": " > ".join(menu_path), "query_path": query_path},
                 )
+                return True
 
-            # 重试前做一次轻量 reset，降低 SPA 脏状态影响
+        # 2) 菜单回退
+        for attempt in range(1, retries + 1):
+            ok = self._navigate_by_menu(menu_path, attempt=attempt)
+            if ok and (not query_path or self._is_on_target_page(query_path)):
+                self.report_ctx.add_step(
+                    "navigate.menu.ok",
+                    {"menu_path": " > ".join(menu_path), "attempt": attempt, "query_path": query_path or ""},
+                )
+                return True
+
             if attempt < retries:
                 self._soft_reset_before_retry()
 
-        logger.error(f"导航失败: {' > '.join(menu_path)}")
+        self._report_error(
+            "navigate.failed",
+            RuntimeError("导航失败"),
+            {"menu_path": " > ".join(menu_path), "query_path": query_path or "", "retries": retries},
+        )
         return False
 
-    # ---------------- 登录 ----------------
-    def login(self, username: str = None, password: str = None):
-        """登录系统"""
-        if not self.login_page:
-            raise RuntimeError("login_page fixture 未注入")
-        return self.login_page.login(username, password)
-
-    # ---------------- 等待 ----------------
-    def wait_for_loading(self, timeout: int = None):
-        """等待页面 loading 消失"""
-        timeout = timeout or test_config.TEST_CONFIG.get("wait_timeout", 5000)
-        if hasattr(self, "waiter") and self.waiter:
-            self.waiter.page_ready(timeout_ms=timeout)
-        else:
-            Waiter(self.page, self.finder, self.finder.probe).page_ready(timeout_ms=timeout)
-
-    def wait_for_ready_anchor(self, timeout_ms: int = 10000):
-        """等待页面关键锚点出现（表格/按钮等）"""
-        self.wait_for_loading(timeout=min(timeout_ms, 5000))
-        self.page.wait_for_selector(self._READY_ANCHOR_SELECTOR, timeout=timeout_ms)
-
-    # ---------------- 断言 ----------------
-    def check_error_notification(self) -> Optional[str]:
-        """检查错误提示（对外统一入口）。"""
-        return self._check_error_notification()
-
-    def assert_element_visible(self, selector: str, message: str = None):
-        """断言元素可见"""
-        if not self.finder.exists(selector):
-            error_msg = message or f"元素 {selector} 不可见"
-            pytest.fail(error_msg)
-
-    def assert_element_text(self, selector: str, expected_text: str, message: str = None):
-        """断言元素文本完全匹配"""
-        actual_text = self.finder.get_text(selector)
-        if actual_text != expected_text:
-            error_msg = message or f"元素 {selector} 文本不匹配: 期望 '{expected_text}', 实际 '{actual_text}'"
-            pytest.fail(error_msg)
-
-    def assert_element_contains_text(self, selector: str, expected_text: str, message: str = None):
-        """断言元素包含文本"""
-        actual_text = self.finder.get_text(selector)
-        if expected_text not in actual_text:
-            error_msg = message or f"元素 {selector} 不包含文本 '{expected_text}', 实际 '{actual_text}'"
-            pytest.fail(error_msg)
-
-    # ---------------- 截图 ----------------
-    def _take_screenshot(self, test_name: str):
-        """截图"""
-        try:
-            screenshot_dir = settings.SCREENSHOTS_DIR
-            screenshot_dir.mkdir(parents=True, exist_ok=True)
-            timestamp = time.strftime("%Y%m%d_%H%M%S")
-            filename = f"{test_name}_{timestamp}.png"
-            path = screenshot_dir / filename
-            self.page.screenshot(path=str(path), full_page=True)
-            logger.info(f"截图已保存: {path}")
-        except Exception as e:
-            logger.error(f"截图失败: {e}")
-
-    # ---------------- 导航核心：URL 直达 + 菜单回退 ----------------
     def _goto_by_query_path(self, query_path: str) -> bool:
-        """通过 query_path 直达页面，并校验是否到达。"""
         try:
             url = self._build_url(query_path)
-            self.page.goto(url, wait_until="domcontentloaded", timeout=self._DEFAULT_GOTO_TIMEOUT_MS)
-            # 网络稳定后再判定
+            self.page.goto(url, wait_until="domcontentloaded", timeout=self._GOTO_TIMEOUT_MS)
+            self.waiter.page_ready(timeout_ms=self._GOTO_TIMEOUT_MS)
+            # 新增/查询页经常触发刷新：给 refresh_complete 一个机会，但不强依赖
             try:
-                self.page.wait_for_load_state("networkidle", timeout=self._DEFAULT_GOTO_TIMEOUT_MS)
+                self.waiter.refresh_complete(timeout_ms=15000)
             except Exception:
                 pass
-
-            # 判定是否已到目标页
             return self._is_on_target_page(query_path)
-        except Exception as e:
-            logger.debug(f"_goto_by_query_path 失败: query_path={query_path}, err={e}")
+        except Exception as exc:
+            self._report_error("navigate.goto.failed", exc, {"query_path": query_path})
             return False
 
     def _build_url(self, query_path: str) -> str:
-        """允许 query_path 传完整 URL 或相对 path。"""
         if query_path.startswith("http://") or query_path.startswith("https://"):
             return query_path
         return f"{settings.front_end_url}{query_path}"
 
     def _is_on_target_page(self, query_path: str) -> bool:
         """
-        判定是否到达目标页面：
-        1) 当前 URL（去掉 ? 后）包含 query_path（去掉 ? 后）
-        2) 页面 ready anchor 存在（按钮/表格）
+        到达判定（强语义）：
+        - URL（去掉 ?）包含 query_path（去掉 ?）
+        - 且 QueryPanel root 可见 或 Table root 可见
         """
-        try:
-            current = (self.page.url or "").split("?")[0]
-            expect = (query_path or "").split("?")[0]
-            if not expect:
-                return False
+        current = (self.page.url or "").split("?")[0]
+        expect = (query_path or "").split("?")[0]
+        if not expect or expect not in current:
+            return False
 
-            if expect in current:
-                # 进一步确认页面已渲染
-                self.wait_for_ready_anchor(timeout_ms=8000)
+        # QueryPanel root
+        try:
+            root = self.probe.locate_query_panel_root()
+            if root and root.is_visible():
                 return True
-            return False
-        except Exception:
-            return False
-
-    def _soft_reset_before_retry(self):
-        """整链路重试前的轻量 reset（降低 SPA 状态影响）"""
-        try:
-            self.page.goto(f"{settings.front_end_url}/home", wait_until="domcontentloaded")
-            self.page.wait_for_timeout(500)
         except Exception:
             pass
 
-    # ---------------- 点击菜单项导航方法 ----------------
-    def _navigate_to_page(self, menu_path: Tuple[str, ...]) -> bool:
+        # Table root
+        try:
+            troot = self.probe.locate_table_root()
+            if troot and troot.is_visible():
+                return True
+        except Exception:
+            pass
+
+        return False
+
+    def _soft_reset_before_retry(self) -> None:
         """
-        菜单点击导航（保留你现有语义，但增强稳定性）：
-        - 先回到 /home
-        - 等待菜单出现
-        - 逐层点击 menuName（可见元素过滤 + scroll + click 重试）
-        - 最终等待页面 ready anchor
+        重试前轻量 reset（避免 SPA 脏状态/菜单未展开）
         """
         try:
-            logger.info(f"导航到页面: {' > '.join(menu_path)}")
+            self.page.goto(f"{settings.front_end_url}/home", wait_until="domcontentloaded", timeout=10000)
+            self.waiter.page_ready(timeout_ms=10000)
+            try:
+                self.waiter.loading_gone(timeout_ms=8000)
+            except Exception:
+                pass
+        except Exception:
+            pass
 
-            # 回到首页
-            self.page.goto(f"{settings.front_end_url}/home", wait_until="domcontentloaded")
-            self.page.wait_for_timeout(800)
+    def _navigate_by_menu(self, menu_path: Tuple[str, ...], attempt: int) -> bool:
+        try:
+            # 回首页再点菜单（Element UI 常见）
+            self.page.goto(f"{settings.front_end_url}/home", wait_until="domcontentloaded", timeout=12000)
+            self.waiter.page_ready(timeout_ms=12000)
+            try:
+                self.waiter.loading_gone(timeout_ms=8000)
+            except Exception:
+                pass
 
-            # 等待菜单加载
-            self.page.wait_for_selector(self._MENU_ROOT_SELECTOR, timeout=10000)
-            self.wait_for_loading(timeout=8000)
+            menu_root = self.page.locator(self._MENU_ROOT)
+            menu_root.wait_for(state="visible", timeout=10000)
 
-            # 按层级点击菜单
-            for level, item in enumerate(menu_path):
-                if not item:
+            for idx, name in enumerate(menu_path):
+                if not name:
                     continue
-                if not self._click_menu_item(item=item, level=level):
-                    logger.warning(f"无法点击菜单项: {item}")
+
+                is_last = idx == len(menu_path) - 1
+                clicked = self._click_menu_item(menu_root, name, is_last=is_last)
+                if not clicked:
+                    self.report_ctx.add_step(
+                        "navigate.menu.click.failed",
+                        {"item": name, "index": idx, "attempt": attempt},
+                    )
                     return False
 
-                # 层级间给一点渲染时间
-                self.page.wait_for_timeout(200)
-                self.wait_for_loading(timeout=5000)
-
-            # 等待页面加载完成
-            self.wait_for_ready_anchor(timeout_ms=10000)
-            logger.info("页面导航成功")
-            return True
-
-        except Exception as e:
-            logger.error(f"页面导航失败: {e}")
-            return False
-
-    def _click_menu_item(self, item: str, level: int, max_attempts: int = 3) -> bool:
-        """
-        点击单个菜单项：
-        - 使用 get_by_text(exact=True) 找到所有匹配
-        - 过滤可见项
-        - 尽量点击最“靠后”的可见项（减少同名菜单干扰）
-        - scroll into view + click 重试
-        """
-        for attempt in range(1, max_attempts + 1):
-            try:
-                candidates = self.page.get_by_text(item, exact=True).all()
-                visible = [el for el in candidates if el.is_visible()]
-
-                if not visible:
-                    self.page.wait_for_timeout(250)
-                    continue
-
-                # 同名较多时，优先点击靠后的可见项（你原逻辑在 level>0 时也更偏向后者）:contentReference[oaicite:1]{index=1}
-                target = visible[-1] if len(visible) > 1 else visible[0]
-
+                # 点击后等待渲染/加载
                 try:
-                    target.scroll_into_view_if_needed(timeout=1000)
+                    self.waiter.loading_gone(timeout_ms=8000)
                 except Exception:
                     pass
 
-                target.click(timeout=3000)
-                return True
-
-            except Exception as e:
-                logger.debug(f"点击菜单项失败: item={item}, attempt={attempt}/{max_attempts}, err={e}")
-                self.page.wait_for_timeout(400)
-
-        return False
-
-    # ---------------- UI Utils ----------------
-    def _dialog_utils(self) -> DialogUtils:
-        return self.dialog_utils
-
-    def _table_utils(self) -> TableUtils:
-        return self.table_utils
-
-
-    # ---------------- 通用查找/提交 ----------------
-    def _find_button(self, button_texts: List[str], in_dialog: bool = False) -> Optional[Locator]:
-        """查找按钮（页面/弹窗）"""
-        if in_dialog:
-            dialog = self._dialog_utils().current_root()
-            container: Any = dialog if dialog is not None else self.page
-        else:
-            container = self.page
-
-        for text in button_texts:
+            # 尝试等待刷新完成（不强依赖）
             try:
-                return self.finder.button(text, root=container)
+                self.waiter.refresh_complete(timeout_ms=15000)
             except Exception:
-                continue
+                pass
 
-        return None
-
-    def _check_success_notification(self) -> bool:
-        """检查成功提示"""
-        if not self.notification:
-            return False
-        return bool(self.notification.latest_message(timeout_ms=1000))
-
-    def _check_error_notification(self) -> Optional[str]:
-        """检查错误提示"""
-        if not self.notification:
-            return None
-        return self.notification.wait_error(timeout_ms=1500)
-
-    def _has_table_data(self) -> bool:
-        """检查表格是否有数据"""
-        if self._table_utils().get_rows(limit=1):
             return True
 
-        row_selectors = [
-            "//div[contains(@class,'vxe-table--body-wrapper')]//tr[contains(@class,'vxe-body--row')]",
-            "//tbody//tr[td]",
-            "//div[contains(@class,'el-table__body')]//tr",
-        ]
-        for selector in row_selectors:
+        except Exception as exc:
+            self._report_error("navigate.menu.failed", exc, {"menu_path": " > ".join(menu_path), "attempt": attempt})
+            return False
+
+    def _click_menu_item(self, menu_root: Locator, text: str, *, is_last: bool) -> bool:
+        """
+        基于你给的 Element UI 菜单 DOM：
+        - 子菜单标题：div.el-sub-menu__title > span.menu-title
+        - 叶子菜单项：li.el-menu-item > span.menu-title
+
+        点击策略：
+        - 非最后一级：优先点击子菜单标题（展开）
+        - 最后一级：优先点击叶子菜单项
+        - 若找不到：fallback 到 Ant 的 menu item/submenu title
+        """
+        # Element/Plus：span.menu-title 是稳定锚点
+        # 注意：同名可能出现多处，优先选可见且最深层（后出现）的一项
+        def _element_leaf() -> Locator:
+            return menu_root.locator("li.el-menu-item:visible").filter(has=menu_root.locator("span.menu-title", has_text=text))
+
+        def _element_submenu_title() -> Locator:
+            return menu_root.locator("div.el-sub-menu__title:visible").filter(
+                has=menu_root.locator("span.menu-title", has_text=text)
+            )
+
+        # Ant fallback（不影响 Element 主链路）
+        def _ant_item() -> Locator:
+            return menu_root.locator(".ant-menu-item:visible").filter(has_text=text)
+
+        def _ant_sub_title() -> Locator:
+            return menu_root.locator(".ant-menu-submenu-title:visible").filter(has_text=text)
+
+        candidates: list[Locator] = []
+
+        if is_last:
+            candidates.extend([_element_leaf(), _ant_item(), _element_submenu_title(), _ant_sub_title()])
+        else:
+            candidates.extend([_element_submenu_title(), _ant_sub_title(), _element_leaf(), _ant_item()])
+
+        for cand in candidates:
             try:
-                rows = self.page.locator(f"xpath={selector}").all()
-                if any(r.is_visible() for r in rows):
-                    return True
+                if cand.count() <= 0:
+                    continue
+                target = cand.last
+                target.scroll_into_view_if_needed(timeout=2000)
+                target.click(timeout=5000)
+                self.report_ctx.add_step("navigate.menu.click", {"text": text, "is_last": is_last})
+                return True
             except Exception:
                 continue
 
         return False
 
-    def _find_submit_button(self, dialog: Optional[Locator] = None) -> Optional[Locator]:
-        """查找提交按钮"""
-        submit_texts = ["确定", "确认", "保存", "提交", "创建", "添加", "更新", "OK", "Save", "Submit", "Update"]
-        for text in submit_texts:
-            btn = self._find_button([text], in_dialog=True)
-            if btn:
-                return btn
-
+    # ------------------------- 弹窗提交（薄编排封装） -------------------------
+    def submit_dialog(
+        self,
+        *,
+        confirm_text: str = "确定",
+        success_keyword: str = "成功",
+        wait_refresh: bool = True,
+    ) -> Tuple[bool, str]:
+        """
+        弹窗提交：只做编排，不写 selector。
+        """
         try:
-            dialog = dialog or self._dialog_utils().current_root()
-            if dialog is not None:
-                primary_btns = dialog.locator(".el-button--primary, .ant-btn-primary").all()
-                for btn in primary_btns:
-                    if btn.is_visible() and btn.is_enabled():
-                        btn_text = btn.inner_text().strip()
-                        if not any(cancel in btn_text for cancel in ["取消", "重置", "关闭"]):
-                            return btn
+            root = self.dialog_utils.current_root()
+            title = ""
+            try:
+                title = self.dialog_utils.title(root=root)
+            except Exception:
+                pass
+
+            self.report_ctx.add_step("dialog.submit.start", {"title": title, "confirm_text": confirm_text})
+            self.dialog_utils.confirm(text=confirm_text, root=root)
+
+            # 快速失败：先取 dialog 内错误（字段红字/后端错误面板等）
+            err = self.dialog_utils.get_error()
+            if err:
+                self.report_ctx.add_step("dialog.submit.error", {"title": title, "error": err})
+                return False, err
+
+            # 允许系统不弹 success，但若弹则等待一下
+            try:
+                self.notification.wait_success(keyword=success_keyword, timeout_ms=3000)
+            except Exception:
+                pass
+
+            if wait_refresh:
+                try:
+                    self.waiter.refresh_complete(timeout_ms=20000)
+                except Exception:
+                    pass
+
+            # 尽量等待弹窗关闭（短等待，不阻塞主链路）
+            try:
+                self.dialog_utils.wait_closed(timeout_ms=5000)
+            except Exception:
+                pass
+
+            self.report_ctx.add_step("dialog.submit.ok", {"title": title})
+            return True, "OK"
+
+        except Exception as exc:
+            self._report_error("dialog.submit.failed", exc, {})
+            return False, str(exc)
+
+    # ------------------------- 断言（薄封装） -------------------------
+    def assert_element_visible(self, selector: str, *, by: str = "css", message: Optional[str] = None) -> None:
+        try:
+            if not self.finder.exists(selector, by=by):
+                raise AssertionError(message or f"元素不可见: {selector}")
+        except Exception as exc:
+            self._report_error("assert.visible.failed", exc, {"selector": selector, "by": by})
+            pytest.fail(message or str(exc))
+
+    def assert_element_text(self, selector: str, expected_text: str, *, by: str = "css", message: Optional[str] = None):
+        try:
+            loc = self.finder.find(selector, by=by)
+            actual = (loc.inner_text() or "").strip()
+            if actual != expected_text:
+                raise AssertionError(
+                    message
+                    or f"元素文本不匹配: selector={selector}, expected='{expected_text}', actual='{actual}'"
+                )
+        except Exception as exc:
+            self._report_error("assert.text.failed", exc, {"selector": selector, "by": by, "expected": expected_text})
+            pytest.fail(message or str(exc))
+
+    def assert_element_contains_text(
+        self,
+        selector: str,
+        expected_text: str,
+        *,
+        by: str = "css",
+        message: Optional[str] = None,
+    ):
+        try:
+            loc = self.finder.find(selector, by=by)
+            actual = (loc.inner_text() or "")
+            if expected_text not in actual:
+                raise AssertionError(
+                    message
+                    or f"元素不包含期望文本: selector={selector}, expected_contains='{expected_text}', actual='{actual.strip()}'"
+                )
+        except Exception as exc:
+            self._report_error(
+                "assert.contains.failed",
+                exc,
+                {"selector": selector, "by": by, "expected_contains": expected_text},
+            )
+            pytest.fail(message or str(exc))
+
+    # ------------------------- artifacts（业务步骤截图） -------------------------
+    def capture_artifact(self, name: str, *, full_page: bool = True) -> Optional[Path]:
+        """
+        主动截取业务步骤截图（不是失败截图入口；失败截图由 conftest 统一）。
+        """
+        try:
+            self.report_ctx.ensure_artifacts_dir()
+            ts = time.strftime("%Y%m%d_%H%M%S")
+            safe = "".join(ch if ch.isalnum() or ch in ("-", "_") else "_" for ch in name)[:80]
+            path = self.report_ctx.artifacts_dir / f"{safe}_{ts}.png"
+            self.page.screenshot(path=str(path), full_page=full_page)
+            self.report_ctx.add_artifact(path)
+            self.report_ctx.add_step("artifact.screenshot", {"name": name, "path": str(path)})
+            return path
+        except Exception as exc:
+            self._report_error("artifact.screenshot.failed", exc, {"name": name})
+            return None
+
+    # ------------------------- report + result -------------------------
+    def _report_error(self, step: str, exc: Exception, context: Dict[str, Any]) -> None:
+        try:
+            payload = {
+                **(context or {}),
+                "step": step,
+                "url": getattr(self.page, "url", None),
+            }
+            self.report_ctx.add_step("error", payload)
+            self.report_ctx.add_error(exc)
         except Exception:
+            # 避免报告系统异常掩盖原始错误
             pass
 
-        return None
-
-    def _submit_dialog(self) -> Tuple[bool, str]:
-        """提交弹窗表单"""
-        try:
-            dialog = self._dialog_utils().current_root()
-            submit_btn = self._find_submit_button(dialog=dialog)
-            if not submit_btn:
-                return False, "未找到提交按钮"
-
-            submit_btn.click()
-            self.page.wait_for_timeout(600)
-
-            error_msg = self._check_error_notification()
-            if error_msg:
-                return False, f"提交失败: {error_msg}"
-
-            dialogs = self.page.locator(".el-dialog:visible, .el-drawer:visible").all()
-            if not dialogs or self._check_success_notification():
-                return True, "提交成功"
-
-            return True, "提交完成（无明确提示）"
-
-        except Exception as e:
-            return False, f"提交异常: {str(e)}"
-
-    # ---------------- 结果与跳过 ----------------
     def _save_crud_result(self, result: Dict[str, Any], filename: str) -> None:
-        """保存 CRUD 测试结果"""
         try:
             report_dir = Path(test_config.get_path("reports"))
             report_dir.mkdir(parents=True, exist_ok=True)
-
             file_path = report_dir / filename
             write_json(file_path, result)
-
             logger.info(f"测试结果已保存: {file_path}")
-        except Exception as e:
-            logger.error(f"保存测试结果失败: {e}")
+        except Exception as exc:
+            self._report_error("crud.result.save.failed", exc, {"filename": filename})
 
     def _crud_result(self, operation: str, status: str, message: str, data: Dict[str, Any]) -> Dict[str, Any]:
         return {
@@ -441,6 +468,5 @@ class BaseTest:
         }
 
     def skip_if_disabled(self, operation: str) -> None:
-        """根据配置跳过 CRUD 操作"""
         if not test_config.CRUD_TEST.get(f"enable_{operation}", True):
             pytest.skip(f"CRUD 配置已禁用 {operation} 操作")

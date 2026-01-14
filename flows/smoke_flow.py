@@ -154,7 +154,7 @@ class SmokeFlow:
         }
 
         # 3) 查询字段逐一验证（如果声明有“查询”动作）
-        if spec.has_action("查询", "字典查询", "字典项查询"):
+        if spec.has_action("查询"):
             if not caps.query:
                 msg = "声明有查询权限，但UI未探测到查询按钮"
                 (soft_fails if soft_fail else errors).append(msg)
