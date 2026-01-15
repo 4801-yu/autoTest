@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Any, Dict, Optional
 
 from utils.data.factory import DataFactory
-from utils.data.mapping_loader import get_unique_fields_for_page
+from utils.data import data_registry
 from utils.logger import get_logger
 
 logger = get_logger("CreateFlow")
@@ -26,7 +26,7 @@ class CreateFlow:
 
     def _build_form_data(self, case_data: Dict[str, Any]) -> Dict[str, Any]:
         overrides = case_data.get("form") or {}
-        unique_fields = case_data.get("unique_fields") or get_unique_fields_for_page(self._pick_page_key(case_data))
+        unique_fields = case_data.get("unique_fields") or data_registry.unique.fields(self._pick_page_key(case_data))
         return self.data_factory.build_data(unique_fields, overrides)
 
     def _fill_dialog(self, dialog, form_data: Dict[str, Any], case_data: Dict[str, Any]) -> Dict[str, Any]:

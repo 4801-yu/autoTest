@@ -1,17 +1,26 @@
 from __future__ import annotations
 
+"""
+CaseLoader：加载 YAML 用例并规范化结构。
+
+职责边界：
+- 仅处理用例 YAML 的加载与格式规范化
+- 不参与页面操作或数据生成
+"""
+
 from pathlib import Path
 from typing import Any, Dict, List, Union
 
 import yaml
 
 from utils.logger import get_logger
-from utils.paths import BASE_DIR  # 建议用常量，避免 project_root 函数名不一致
+from utils.paths import BASE_DIR
 
 logger = get_logger("CaseLoader")
 
 
 def _normalize_path(path: Union[str, Path]) -> Path:
+    """将路径规范化为绝对路径。"""
     p = Path(path)
 
     if p.is_absolute():
@@ -54,6 +63,7 @@ def _coerce_cases(data: Any, origin: Path) -> List[Dict[str, Any]]:
 
 
 def _load_yaml_file(p: Path) -> List[Dict[str, Any]]:
+    """读取单个 YAML 文件并规范化用例结构。"""
     try:
         with p.open("r", encoding="utf-8") as f:
             data = yaml.safe_load(f)
@@ -64,17 +74,16 @@ def _load_yaml_file(p: Path) -> List[Dict[str, Any]]:
 
 
 def load_cases(path: Union[str, Path]) -> List[Dict[str, Any]]:
+    """从文件或目录加载 YAML 用例列表。"""
     p = _normalize_path(path)
 
     if not p.exists():
         logger.warning(f"Case 路径不存在，跳过: {p}")
         return []
 
-    # 文件：加载单文件
     if p.is_file():
         return _load_yaml_file(p)
 
-    # 目录：递归扫描 yaml
     if p.is_dir():
         cases: List[Dict[str, Any]] = []
         try:

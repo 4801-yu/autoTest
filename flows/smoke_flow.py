@@ -6,7 +6,7 @@ from datetime import datetime
 
 from playwright.sync_api import Locator
 
-from utils.data.permission_loader import PageSpec
+from utils.data.permission import PageSpec
 from utils.logger import get_logger
 
 logger = get_logger("SmokeFlow")

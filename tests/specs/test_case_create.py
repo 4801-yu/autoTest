@@ -6,7 +6,7 @@ import pytest
 
 from flows.create_flow import CreateFlow
 from tests.test_base import BaseTest
-from utils.data.case_loader import load_cases
+from utils.data.cases import load_cases
 
 
 class TestCaseCreate(BaseTest):

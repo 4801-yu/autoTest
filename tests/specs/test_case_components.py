@@ -4,7 +4,7 @@ import pytest
 
 from flows.query_flow import QueryFlow
 from tests.test_base import BaseTest
-from utils.data.case_loader import load_cases
+from utils.data.cases import load_cases
 
 
 class TestCaseComponents(BaseTest):

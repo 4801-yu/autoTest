@@ -1,8 +1,16 @@
 from __future__ import annotations
 
+"""
+页面/权限元数据加载模块。
+
+职责边界：
+- 仅负责 permission-tree.json 的解析与 PageSpec 结构定义
+- 不处理 unique keys/rules
+"""
+
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import Any, Dict, List, Optional, Tuple
 import json
 
 from utils.logger import get_logger
@@ -13,18 +21,20 @@ logger = get_logger("PermissionLoader")
 
 @dataclass
 class PageSpec:
-    menu_path: Tuple[str, ...]                 # ("基础数据", "基础资料", "客户列表", "客户列表")
-    full_menu: str                              # "基础数据-基础资料-客户列表-客户列表"
-    query_path: str                             # 取第一个“客户列表”的 path
-    actions: List[str] = field(default_factory=list)         # ["查询", "新增", "编辑", ...]（按钮叶子名）
-    api_map: Dict[str, str] = field(default_factory=dict)    # action_name -> action_path(接口)
+    """页面元数据结构体（仅描述菜单与动作，不含 UI 操作）。"""
+    menu_path: Tuple[str, ...]
+    full_menu: str
+    query_path: str
+    actions: List[str] = field(default_factory=list)
+    api_map: Dict[str, str] = field(default_factory=dict)
 
     def has_action(self, *names: str) -> bool:
+        """判断是否包含任意动作名称。"""
         s = set(self.actions)
         return any(n in s for n in names)
 
     def pick_action_path(self, action_contains: str) -> str:
-        # 模糊包含匹配，便于 "批量删除" / "删除"
+        """按动作名称包含匹配获取接口路径。"""
         for k, v in self.api_map.items():
             if action_contains in k:
                 return v
@@ -33,16 +43,18 @@ class PageSpec:
 
 class PermissionLoader:
     """
+    permission-tree.json 解析器。
 
-    query_path 规则：取“当前页面节点 menuName 在路径中第一次出现的节点 path”
-    （例如 full_menu=...-客户列表-客户列表，则取第一个客户列表的 path）
+    query_path 规则：取“当前页面节点 menuName 在路径中第一次出现的节点 path”。
     """
 
     def __init__(self, file_name: str = "permission-tree.json", base_dir: Optional[Path] = None):
+        """初始化权限树加载器。"""
         base_dir = base_dir or (settings.RESOURCES_DIR / "trees")
         self.file_path = (base_dir / file_name).resolve()
 
     def _get_data(self) -> Optional[List[Dict[str, Any]]]:
+        """读取 permission-tree.json 原始数据。"""
         if not self.file_path.exists():
             logger.error(f"permission-tree 不存在: {self.file_path}")
             return None
@@ -59,6 +71,7 @@ class PermissionLoader:
 
     @staticmethod
     def _is_leaf(n: Dict[str, Any]) -> bool:
+        """判定是否为叶子节点。"""
         return not (n.get("children") or [])
 
     @staticmethod
@@ -67,12 +80,14 @@ class PermissionLoader:
         target_name: str,
         fallback_path: str,
     ) -> str:
+        """获取某名称在路径中第一次出现的 path。"""
         for name, path in stack:
             if name == target_name and path:
                 return path
         return fallback_path or ""
 
     def collect_page_specs(self) -> List[PageSpec]:
+        """解析 permission-tree，返回页面元数据列表。"""
         data = self._get_data()
         if not data:
             return []
@@ -87,7 +102,6 @@ class PermissionLoader:
             new_stack = stack + ([(name, node_path)] if name else [])
 
             if children:
-                # 页面节点判定：children 全是叶子 => 按钮层
                 if all(self._is_leaf(c) for c in children):
                     query_path = self._first_occurrence_path(
                         stack=new_stack,
@@ -95,7 +109,6 @@ class PermissionLoader:
                         fallback_path=node_path,
                     )
                     if not query_path:
-                        # 没有可用于直达的 path，也可保留页面（靠菜单点击），但你的 BaseTest 支持 query_path 可选
                         query_path = ""
 
                     actions: List[str] = []
@@ -116,12 +129,11 @@ class PermissionLoader:
                                 menu_path=menu_names,
                                 full_menu=full_menu,
                                 query_path=query_path,
-                                actions=list(dict.fromkeys(actions)),  # 去重保持顺序
+                                actions=list(dict.fromkeys(actions)),
                                 api_map=api_map,
                             )
                         )
 
-                # 继续递归
                 for c in children:
                     if isinstance(c, dict):
                         dfs(c, new_stack)
@@ -133,15 +145,14 @@ class PermissionLoader:
         logger.info(f"解析得到页面数: {len(pages)}")
         return pages
 
-    # 兼容你 GetTree 的旧接口：返回 (full_menu, query_path, action_path)
     def collect_menu_query_and_action(self, action_name: str = "all") -> List[Tuple[str, str, str]]:
+        """兼容旧接口：返回 (full_menu, query_path, action_path)。"""
         results: List[Tuple[str, str, str]] = []
         pages = self.collect_page_specs()
 
         for p in pages:
             action_path = ""
             if action_name == "all":
-                # 参考 GetTree 行为：取按钮层最后一个动作
                 if p.actions:
                     last_action = p.actions[-1]
                     action_path = p.api_map.get(last_action, "")

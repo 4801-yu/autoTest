@@ -105,8 +105,8 @@ $files = @(
 
   # utils - data
   "utils/data/data_loader.py",
-  "utils/data/data_generator.py",
-  "utils/data/data_validator.py",
+  "utils/data/generator.py",
+  "utils/data/validator.py",
 
   # utils - ui
   "utils/ui/form_utils.py",
