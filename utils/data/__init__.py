@@ -1,40 +1,19 @@
 """
-数据工具模块 - 提供数据生成与校验能力
+数据支撑层（UI 自动化专用）\n
+职责划分：\n
+- registry：页面/权限/唯一键元数据\n
+- factory：字段语义造数\n
+- validator：造数前输入预校验\n
+使用方式：\n
+    from utils.data import data_factory, data_registry, validator\n
+仅对外导出稳定 Facade 入口，避免散乱函数依赖。\n
 """
-from .data_generator import (
-    DataGenerator,
-    data_generator,
-    generate_user_data,
-    generate_product_data,
-    generate_order_data,
-    generate_random_data,
-    generate_batch_data,
-    mask_sensitive_data,
-)
-from .data_validator import (
-    Validator,
-    validator,
-    validate,
-    validate_dict,
-    validate_form_data,
-    add_custom_rule,
-    get_validation_summary,
-)
 
-__all__ = [
-    "DataGenerator",
-    "data_generator",
-    "generate_user_data",
-    "generate_product_data",
-    "generate_order_data",
-    "generate_random_data",
-    "generate_batch_data",
-    "mask_sensitive_data",
-    "Validator",
-    "validator",
-    "validate",
-    "validate_dict",
-    "validate_form_data",
-    "add_custom_rule",
-    "get_validation_summary",
-]
+from .factory import DataFactory
+from .registry import DataRegistry
+from . import validator
+
+data_registry = DataRegistry()
+data_factory = DataFactory()
+
+__all__ = ["data_registry", "data_factory", "validator"]

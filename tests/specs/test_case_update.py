@@ -4,7 +4,7 @@ import pytest
 
 from flows.update_flow import UpdateFlow
 from tests.test_base import BaseTest
-from utils.data.case_loader import load_cases
+from utils.data.cases import load_cases
 
 
 class TestCaseUpdate(BaseTest):

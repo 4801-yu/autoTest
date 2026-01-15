@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any, Dict, Optional
 
 from utils.data.factory import DataFactory
-from utils.data.mapping_loader import get_unique_fields_for_page
+from utils.data import data_registry
 from utils.logger import get_logger
 
 logger = get_logger("UpdateFlow")
@@ -52,7 +52,7 @@ class UpdateFlow:
         error: Optional[Exception] = None
 
         try:
-            unique_fields = case_data.get("unique_fields") or get_unique_fields_for_page(self._pick_page_key(case_data))
+            unique_fields = case_data.get("unique_fields") or data_registry.unique.fields(self._pick_page_key(case_data))
             form_data = self.data_factory.build_data(unique_fields, case_data.get("form") or {})
 
             create_btn = self.base_test._find_button([case_data.get("create_button_text", "新增")])

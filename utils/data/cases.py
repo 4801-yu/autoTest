@@ -1,12 +1,14 @@
 from __future__ import annotations
 
+"""CaseLoader：加载 YAML 用例并规范化结构。"""
+
 from pathlib import Path
 from typing import Any, Dict, List, Union
 
 import yaml
 
 from utils.logger import get_logger
-from utils.paths import BASE_DIR  # 建议用常量，避免 project_root 函数名不一致
+from utils.paths import BASE_DIR
 
 logger = get_logger("CaseLoader")
 
@@ -70,11 +72,9 @@ def load_cases(path: Union[str, Path]) -> List[Dict[str, Any]]:
         logger.warning(f"Case 路径不存在，跳过: {p}")
         return []
 
-    # 文件：加载单文件
     if p.is_file():
         return _load_yaml_file(p)
 
-    # 目录：递归扫描 yaml
     if p.is_dir():
         cases: List[Dict[str, Any]] = []
         try:

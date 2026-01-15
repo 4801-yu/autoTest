@@ -1,20 +1,26 @@
 from __future__ import annotations
 
+"""
+unique_keys.yaml 生成器。
+
+职责边界：
+- 仅负责扫描 permission pages 并生成 unique_keys.yaml
+- 不负责读取/缓存 YAML
+"""
+
 from pathlib import Path
 from typing import Any, Dict, List
 
 import yaml
 
-from utils.data.permission_loader import PermissionLoader
+from utils.data.permission import PermissionLoader
 from utils.logger import get_logger
 
 logger = get_logger("UniqueScanner")
 
 
 class UniqueScanner:
-    """
-    根据 permission-tree 页面清单生成 unique_keys.yaml。
-    """
+    """根据 permission-tree 页面清单生成 unique_keys.yaml。"""
 
     def __init__(self, loader: PermissionLoader | None = None) -> None:
         self.loader = loader or PermissionLoader()

@@ -5,7 +5,8 @@ import pytest
 from tests.test_base import BaseTest
 from config.settings import settings
 from flows.smoke_flow import SmokeFlow, SmokePageResult
-from utils.data.permission_loader import PageSpec, PermissionLoader
+from utils.data.permission import PageSpec
+from utils.data import data_registry
 from utils.helpers import write_json
 from utils.paths import sanitize_filename
 from utils.logger import get_logger
@@ -18,8 +19,7 @@ def _ids(spec: PageSpec) -> str:
 
 
 def _load_specs() -> list[PageSpec]:
-    loader = PermissionLoader()
-    return loader.collect_page_specs()
+    return data_registry.permission.pages()
 
 
 class TestSmokeCrud(BaseTest):
