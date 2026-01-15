@@ -9,6 +9,6 @@
     - 选择器不稳定或页面未渲染完成
 """
 
-from .element_finder import ElementFinder, RetryConfig
+from utils.element.element_finder import ElementFinder, RetryConfig
 
 __all__ = ["ElementFinder", "RetryConfig"]
