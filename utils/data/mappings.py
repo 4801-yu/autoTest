@@ -19,6 +19,7 @@ logger = get_logger("Mappings")
 
 
 def _read_yaml(path: Path) -> Dict[str, Any]:
+    """读取 YAML 文件并返回字典结构。"""
     try:
         if not path.exists():
             return {}
@@ -31,8 +32,10 @@ def _read_yaml(path: Path) -> Dict[str, Any]:
 
 
 def read_unique_keys(path: Path) -> Dict[str, Any]:
+    """读取 unique_keys.yaml 原始内容。"""
     return _read_yaml(path)
 
 
 def read_unique_rules(path: Path) -> Dict[str, Any]:
+    """读取 unique_rules.yaml 原始内容。"""
     return _read_yaml(path)

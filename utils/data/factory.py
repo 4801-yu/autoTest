@@ -25,6 +25,7 @@ class DataFactory:
     enum_strategies: Dict[str, Sequence[str]] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
+        """初始化默认策略表。"""
         if not self.field_strategies:
             self.field_strategies = {
                 "编码": self._build_code,
@@ -51,6 +52,7 @@ class DataFactory:
             }
 
     def _suffix(self) -> str:
+        """生成高并发安全的唯一后缀。"""
         stamp = datetime.now().strftime("%H%M%S%f")
         pid = os.getpid() % 10000
         rand = data_config.generate_random_string(4)
@@ -58,6 +60,7 @@ class DataFactory:
 
     @staticmethod
     def _normalize_field(field: str) -> str:
+        """统一字段名格式，去除星号与全角空格。"""
         if not field:
             return ""
         return (
@@ -68,6 +71,7 @@ class DataFactory:
         )
 
     def _normalize_overrides(self, overrides: Mapping[str, Any]) -> Dict[str, Any]:
+        """规范化 overrides 的字段名。"""
         normalized: Dict[str, Any] = {}
         for key, value in overrides.items():
             normalized_key = self._normalize_field(str(key))
@@ -76,24 +80,30 @@ class DataFactory:
         return normalized
 
     def _build_code(self, field: str) -> str:
+        """生成编码字段内容。"""
         return f"CODE_{data_config.generate_random_string(6)}_{self._suffix()}"
 
     def _build_order_no(self, field: str) -> str:
+        """生成单号字段内容。"""
         return f"NO_{datetime.now().strftime('%Y%m%d')}_{self._suffix()}"
 
     def _build_name(self, field: str) -> str:
+        """生成名称字段内容。"""
         return f"自动化_{data_config.generate_random_string(4)}_{self._suffix()}"
 
     def _build_remark(self, field: str) -> str:
+        """生成备注字段内容。"""
         return f"备注_{data_config.generate_random_string(6)}_{self._suffix()}"
 
     def _pick_enum(self, field: str) -> Any:
+        """按字段关键字选择枚举值。"""
         for key, values in self.enum_strategies.items():
             if key in field and values:
                 return random.choice(list(values))
         return None
 
     def _pick_value(self, field: str) -> Any:
+        """按策略表为字段选择生成规则。"""
         for key, builder in self.field_strategies.items():
             if key in field:
                 return builder(field)
@@ -109,6 +119,7 @@ class DataFactory:
         return f"测试_{data_config.generate_random_string(6)}_{self._suffix()}"
 
     def build_data(self, fields: Iterable[str], overrides: Dict[str, Any] | None = None) -> Dict[str, Any]:
+        """生成新增表单数据，可通过 overrides 覆盖字段。"""
         data: Dict[str, Any] = {}
         normalized_overrides = self._normalize_overrides(overrides or {})
 
@@ -126,6 +137,7 @@ class DataFactory:
         return data
 
     def build_update_data(self, fields: Iterable[str], base_values: Dict[str, Any]) -> Dict[str, Any]:
+        """生成更新表单数据，基于原值添加更新后缀。"""
         data: Dict[str, Any] = {}
         suffix = self._suffix()
         normalized_base = self._normalize_overrides(base_values or {})
@@ -141,6 +153,7 @@ class DataFactory:
         return data
 
     def pick_criteria(self, filled: Dict[str, Any]) -> Dict[str, str]:
+        """从已填数据中挑选查询/定位的关键字段。"""
         keys = list(filled.keys())
         preferred = [k for k in keys if any(x in k for x in ["编码", "单号", "名称"])]
         use = preferred[:2] if preferred else keys[:1]

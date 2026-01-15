@@ -12,6 +12,7 @@ from typing import Any, Dict, List, Tuple
 
 
 def _is_empty(value: Any) -> bool:
+    """判断值是否为空（None 或空字符串）。"""
     if value is None:
         return True
     if isinstance(value, str):
@@ -20,6 +21,7 @@ def _is_empty(value: Any) -> bool:
 
 
 def _is_required(rules: Any) -> bool:
+    """判断规则中是否包含 required。"""
     if rules is None:
         return False
     if isinstance(rules, str):

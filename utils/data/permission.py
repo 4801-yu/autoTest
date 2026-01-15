@@ -21,6 +21,7 @@ logger = get_logger("PermissionLoader")
 
 @dataclass
 class PageSpec:
+    """页面元数据结构体（仅描述菜单与动作，不含 UI 操作）。"""
     menu_path: Tuple[str, ...]
     full_menu: str
     query_path: str
@@ -28,10 +29,12 @@ class PageSpec:
     api_map: Dict[str, str] = field(default_factory=dict)
 
     def has_action(self, *names: str) -> bool:
+        """判断是否包含任意动作名称。"""
         s = set(self.actions)
         return any(n in s for n in names)
 
     def pick_action_path(self, action_contains: str) -> str:
+        """按动作名称包含匹配获取接口路径。"""
         for k, v in self.api_map.items():
             if action_contains in k:
                 return v
@@ -46,10 +49,12 @@ class PermissionLoader:
     """
 
     def __init__(self, file_name: str = "permission-tree.json", base_dir: Optional[Path] = None):
+        """初始化权限树加载器。"""
         base_dir = base_dir or (settings.RESOURCES_DIR / "trees")
         self.file_path = (base_dir / file_name).resolve()
 
     def _get_data(self) -> Optional[List[Dict[str, Any]]]:
+        """读取 permission-tree.json 原始数据。"""
         if not self.file_path.exists():
             logger.error(f"permission-tree 不存在: {self.file_path}")
             return None
@@ -66,6 +71,7 @@ class PermissionLoader:
 
     @staticmethod
     def _is_leaf(n: Dict[str, Any]) -> bool:
+        """判定是否为叶子节点。"""
         return not (n.get("children") or [])
 
     @staticmethod
@@ -74,12 +80,14 @@ class PermissionLoader:
         target_name: str,
         fallback_path: str,
     ) -> str:
+        """获取某名称在路径中第一次出现的 path。"""
         for name, path in stack:
             if name == target_name and path:
                 return path
         return fallback_path or ""
 
     def collect_page_specs(self) -> List[PageSpec]:
+        """解析 permission-tree，返回页面元数据列表。"""
         data = self._get_data()
         if not data:
             return []
@@ -138,6 +146,7 @@ class PermissionLoader:
         return pages
 
     def collect_menu_query_and_action(self, action_name: str = "all") -> List[Tuple[str, str, str]]:
+        """兼容旧接口：返回 (full_menu, query_path, action_path)。"""
         results: List[Tuple[str, str, str]] = []
         pages = self.collect_page_specs()
 
