@@ -233,7 +233,9 @@ class QueryPanel:
         self,
         fill_map: Dict[str, Any],
         *,
+        table: Optional[TableUtils] = None,
         submit_text: str = "查询",
+        reset_text: str = "重置",
         timeout_ms: int = 30000,
     ) -> None:
         """
@@ -241,7 +243,9 @@ class QueryPanel:
 
         Args:
             fill_map: label->value 填充值。
+            table: 可选外部 TableUtils 实例。
             submit_text: 查询按钮文本。
+            reset_text: 重置按钮文本。
             timeout_ms: 等待超时时间。
 
         Returns:
@@ -257,7 +261,14 @@ class QueryPanel:
             - 查询条件未生效或按钮文本不一致
             - 表格首行与查询字段格式不一致
         """
-        table = TableUtils(self.page, self.finder, self.waiter, self.probe, self.report)
+        self.ensure_expanded()
+        if self._try_reset(reset_text):
+            try:
+                self.waiter.refresh_complete(timeout_ms=timeout_ms)
+            except Exception:
+                pass
+
+        table = table or TableUtils(self.page, self.finder, self.waiter, self.probe, self.report)
         for label, value in fill_map.items():
             self.set(label, value)
         self.submit(submit_text)
@@ -276,6 +287,10 @@ class QueryPanel:
             )
             if self.report:
                 self.report.add_error(error)
+                self.report.add_step(
+                    "query.assert_first_row",
+                    {"result": "fail", "fill_map": fill_map, "diff": diff},
+                )
                 self.report.add_table_snapshot(list(first_row.keys()), [first_row])
             raise error
         if self.report:
@@ -286,6 +301,7 @@ class QueryPanel:
         self,
         max_fields: int = 5,
         *,
+        table: Optional[TableUtils] = None,
         strategy: Literal["prefer_key_fields", "all_possible"] = "prefer_key_fields",
     ) -> List[Dict[str, Any]]:
         """
@@ -293,6 +309,7 @@ class QueryPanel:
 
         Args:
             max_fields: 最大检查字段数。
+            table: 可选外部 TableUtils 实例。
             strategy: 字段选择策略。
 
         Returns:
@@ -309,7 +326,9 @@ class QueryPanel:
             - 查询字段与表格列名不一致
             - 表格无数据导致无法抽样
         """
-        table = TableUtils(self.page, self.finder, self.waiter, self.probe, self.report)
+        self.ensure_expanded()
+        self._try_reset("重置")
+        table = table or TableUtils(self.page, self.finder, self.waiter, self.probe, self.report)
         first_row = table.first_row()
         if not first_row:
             error = ActionFailedError(
@@ -332,6 +351,8 @@ class QueryPanel:
                 continue
             if value in ("", None):
                 continue
+            if self._is_date_range(value):
+                continue
             candidates.append((normalized_fields[normalized], value))
 
         if strategy == "prefer_key_fields":
@@ -353,7 +374,7 @@ class QueryPanel:
         for label, value in candidates[:max_fields]:
             record = {"field": label, "value": value, "passed": False, "error": ""}
             try:
-                self.run_query_and_assert_first_row_matches({label: value})
+                self.run_query_and_assert_first_row_matches({label: value}, table=table)
                 record["passed"] = True
             except AssertionFailedError as exc:
                 record["error"] = str(exc)
@@ -364,6 +385,21 @@ class QueryPanel:
         if self.report:
             self.report.add_step("query.batch_consistency_check", {"records": records})
         return records
+
+    def _try_reset(self, button_text: str = "重置") -> bool:
+        if not button_text:
+            return False
+        try:
+            root = self.root()
+        except Exception:
+            return False
+        button = root.locator(
+            f"xpath=.//button[.//span[normalize-space()='{button_text}'] or normalize-space()='{button_text}']"
+        )
+        if button.count() > 0 and button.first.is_visible():
+            self.reset(button_text)
+            return True
+        return False
 
     def _normalize_label(self, text: str) -> str:
         cleaned = " ".join(str(text).split())

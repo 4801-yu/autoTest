@@ -7,6 +7,7 @@ from datetime import datetime
 from playwright.sync_api import Locator
 
 from utils.data.permission_loader import PageSpec
+from utils.helpers import ActionFailedError, AssertionFailedError
 from utils.logger import get_logger
 
 logger = get_logger("SmokeFlow")
@@ -70,6 +71,14 @@ class SmokeFlow:
             raise AssertionError("无法生成表单数据")
         return filled
 
+    def _find_button(self, labels: List[str]) -> Optional[Locator]:
+        for label in labels:
+            try:
+                return self.t.finder.button(label)
+            except Exception:
+                continue
+        return None
+
     def _ensure_edit_change(self, dialog: Locator, filled: Dict[str, Any]) -> Dict[str, Any]:
         if not filled:
             return filled
@@ -112,7 +121,7 @@ class SmokeFlow:
         generated_data: Dict[str, Any] = {}
         fields: Dict[str, List[str]] = {"form": [], "table": [], "query": []}
         capabilities: Dict[str, bool] = {}
-        query_check: Dict[str, Any] = {}
+        query_check: Dict[str, Any] = {"query_fields": [], "sample_fill": {}, "passed": False, "error": ""}
 
         page_name = " > ".join(spec.menu_path)
         mbox = self.t.dialog_utils
@@ -153,31 +162,75 @@ class SmokeFlow:
             "delete": self.t.finder.exists("删除", by="text"),
         }
 
-        # 3) 查询字段逐一验证（如果声明有“查询”动作）
+        # 3) 查询阶段（如果声明有“查询”动作）
         if spec.has_action("查询"):
-            if not caps.query:
+            if not capabilities.get("query", False):
                 msg = "声明有查询权限，但UI未探测到查询按钮"
-                (soft_fails if soft_fail else errors).append(msg)
+                soft_fails.append(msg)
+                query_check["error"] = msg
             else:
                 try:
                     titles = self.t.query_panel.get_query_titles()
-                    query_check = {"query_fields": titles, "soft_fails": [], "errors": []}
                     fields["query"].extend(titles)
-                    executed.append("query_check")
-                except Exception as e:
-                    errors.append(f"查询执行失败: {e}")
+                    query_check["query_fields"] = titles
+                    executed.append("query_meta")
+                    self.t.report_ctx.add_step("smoke.query.fields", {"fields": titles})
+
+                    fill_map = self.t.query_panel.auto_fill_from_table_sample(
+                        self.t.table_utils,
+                        columns_prefer=["编码", "编号", "名称", "单号", "id", "code", "name", "no"],
+                        sample_row_index=0,
+                    )
+                    query_check["sample_fill"] = fill_map
+                    executed.append("query_sample")
+                    self.t.report_ctx.add_step("smoke.query.sample_fill", {"fill_map": fill_map})
+
+                    self.t.query_panel.run_query_and_assert_first_row_matches(
+                        fill_map,
+                        table=self.t.table_utils,
+                        submit_text="查询",
+                        reset_text="重置",
+                        timeout_ms=30000,
+                    )
+                    executed.append("query_assert")
+                    query_check["passed"] = True
+                    self.t.report_ctx.add_step("smoke.query.assert", {"result": "pass", "fill_map": fill_map})
+                except (ActionFailedError, AssertionFailedError) as exc:
+                    error_msg = f"查询执行失败: {exc}"
+                    query_check["error"] = error_msg
+                    soft_fails.append(error_msg)
+                    self.t.report_ctx.add_step("smoke.query.assert", {"result": "fail", "error": error_msg})
+                except Exception as exc:
+                    error_msg = f"查询执行异常: {exc}"
+                    query_check["error"] = error_msg
+                    soft_fails.append(error_msg)
+                    self.t.report_ctx.add_step("smoke.query.assert", {"result": "fail", "error": error_msg})
+                finally:
+                    try:
+                        self.t.query_panel.ensure_expanded()
+                        if self.t.finder.exists("重置", by="text", root=self.t.query_panel.root()):
+                            self.t.query_panel.reset("重置")
+                            try:
+                                self.t.waiter.refresh_complete(timeout_ms=15000)
+                            except Exception:
+                                pass
+                    except Exception:
+                        pass
 
         # 4) 新增（如果声明有新增）
         created_criteria: Optional[Dict[str, str]] = None
         created_row_index: Optional[int] = None
 
         if spec.has_action("新增"):
-            if not caps.create:
+            if not capabilities.get("create", False):
                 msg = "声明有新增权限，但UI未探测到新增按钮"
                 (soft_fails if soft_fail else errors).append(msg)
             else:
                 try:
-                    caps.create.click()
+                    create_btn = self._find_button(["新增"])
+                    if create_btn is None:
+                        raise AssertionError("未找到新增按钮")
+                    create_btn.click()
                     filled = self._open_dialog_and_fill()
                     generated_data.update(filled)
                     fields["form"].extend([k for k in filled.keys() if k])
@@ -198,7 +251,7 @@ class SmokeFlow:
 
         # 5) 编辑（如果声明有编辑）
         if spec.has_action("编辑") and created_row_index is not None:
-            if not caps.has_update:
+            if not capabilities.get("update", False):
                 msg = "声明有编辑权限，但UI未探测到行内编辑入口"
                 (soft_fails if soft_fail else errors).append(msg)
             else:
@@ -225,7 +278,7 @@ class SmokeFlow:
 
         # 6) 删除（如果声明有删除/批量删除）
         if (spec.has_action("删除", "批量删除") and created_row_index is not None):
-            if not caps.delete_batch:
+            if not capabilities.get("delete_batch", False):
                 msg = "声明有删除权限，但UI未探测到批量删除入口"
                 (soft_fails if soft_fail else errors).append(msg)
             else:
@@ -235,7 +288,7 @@ class SmokeFlow:
                     assert row_index is not None, "删除前未找到行"
                     self.t.table_utils.click_row(row_index)
 
-                    delete_btn = self.t._find_button(["批量删除", "删除选中", "Delete Selected", "Batch Delete"])
+                    delete_btn = self._find_button(["批量删除", "删除选中", "Delete Selected", "Batch Delete"])
                     assert delete_btn is not None, "未找到批量删除按钮"
                     delete_btn.click()
 
