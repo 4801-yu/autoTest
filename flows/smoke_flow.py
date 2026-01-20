@@ -254,10 +254,11 @@ class SmokeFlow:
                         except Exception:
                             pass
                 else:
-                    msg = "查询字段为空，无法执行查询"
-                    if msg not in soft_fails:
-                        soft_fails.append(msg)
-                    query_check["error"] = query_check.get("error") or msg
+                    if not query_check.get("error"):
+                        msg = "查询字段为空，无法执行查询"
+                        if msg not in soft_fails:
+                            soft_fails.append(msg)
+                        query_check["error"] = msg
 
         # 4) 新增
         created_criteria: Optional[Dict[str, str]] = None

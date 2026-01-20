@@ -133,8 +133,20 @@ class QueryPanel:
         Returns:
             标签列表。
         """
-        fields = self.form.extract_fields(self.root())
-        return [field.label for field in fields]
+        self.ensure_expanded()
+        try:
+            fields = self.form.extract_fields(self.root())
+            return [field.label for field in fields]
+        except Exception as exc:
+            if self.report:
+                self.report.add_error(exc)
+            labels = [
+                (text or "").strip()
+                for text in self.root()
+                .locator(".el-form-item__label, .ant-form-item-label")
+                .all_text_contents()
+            ]
+            return [label for label in labels if label]
 
     def auto_fill_from_table_sample(
         self,
