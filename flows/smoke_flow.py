@@ -8,6 +8,7 @@ from playwright.sync_api import Locator
 
 from utils.data.permission import PageSpec
 from utils.logger import get_logger
+from utils.ui.form_utils import ControlType
 
 logger = get_logger("SmokeFlow")
 
@@ -64,14 +65,58 @@ class SmokeFlow:
 
         filled: Dict[str, Any] = {}
         fields = self.t.form_utils.extract_fields(d)
+        report_ctx = getattr(self.t, "report_ctx", None)
         for field in fields:
             if field.disabled:
                 continue
-            value = self._gen_value(field.label)
             try:
-                self.t.form_utils.fill(d, field.label, value, strict=False)
-                filled[field.label] = value
-            except Exception:
+                value: Any
+                control_type = field.control_type
+                if control_type in (ControlType.INPUT, ControlType.JSON_INPUT):
+                    value = self._gen_value(field.label)
+                elif control_type == ControlType.NUMBER_INPUT:
+                    value = 1
+                elif control_type == ControlType.DATE_PICKER:
+                    value = datetime.now().strftime("%Y-%m-%d")
+                elif control_type == ControlType.SWITCH:
+                    value = True
+                elif control_type in (ControlType.RADIO, ControlType.CHECKBOX):
+                    value = "__AUTO_FIRST__"
+                elif control_type in (
+                    ControlType.SELECT,
+                    ControlType.DICT_SELECT,
+                    ControlType.TREE_SELECT,
+                    ControlType.REMOTE_SELECT,
+                ):
+                    value = "__AUTO_FIRST__"
+                elif control_type == ControlType.UPLOAD:
+                    if report_ctx:
+                        report_ctx.add_step(
+                            "form.fill.skip",
+                            {"label": field.label, "control_type": control_type.value, "reason": "upload_skip"},
+                        )
+                    continue
+                else:
+                    value = self._gen_value(field.label)
+
+                actual = self.t.form_utils.fill(d, field.label, value, strict=False)
+                filled[field.label] = actual
+                if report_ctx:
+                    report_ctx.add_step(
+                        "form.fill.result",
+                        {"label": field.label, "control_type": control_type.value, "value": actual},
+                    )
+            except Exception as exc:
+                if report_ctx:
+                    report_ctx.add_step(
+                        "form.fill.result",
+                        {
+                            "label": field.label,
+                            "control_type": field.control_type.value,
+                            "value": "",
+                            "error": str(exc),
+                        },
+                    )
                 # 不做强行中断：某些字段可能是纯展示/复杂控件，允许跳过
                 continue
 
@@ -294,11 +339,13 @@ class SmokeFlow:
                 try:
                     self.t.finder.button("新增").click()
                     filled = self._open_dialog_and_fill()
-                    generated_data.update(filled)
-                    fields["form"].extend([k for k in filled.keys() if k])
 
                     ok2, msg2 = self.t.submit_dialog(title="新增", wait_refresh=True)
                     assert ok2, msg2
+
+                    err_msg = self.t.notification.wait_error(timeout_ms=2000)
+                    if err_msg:
+                        raise AssertionError(f"新增后错误提示: {err_msg}")
 
                     # 刷新/表格稳定
                     try:
@@ -310,10 +357,19 @@ class SmokeFlow:
                     criteria = self._pick_row_criteria(filled)
                     created_row_index = self._assert_row_exists(criteria)
                     created_criteria = criteria
+                    generated_data.update(filled)
+                    fields["form"].extend([k for k in filled.keys() if k])
 
                     executed.append("create")
+                    if report_ctx:
+                        report_ctx.add_step(
+                            "smoke.create",
+                            {"result": "pass", "criteria": criteria, "filled": filled},
+                        )
                 except Exception as e:
                     errors.append(f"新增失败: {e}")
+                    if report_ctx:
+                        report_ctx.add_step("smoke.create", {"result": "fail", "error": str(e)})
 
         # 5) 编辑（仅在新增成功且声明有编辑时做）
         if spec.has_action("编辑") and created_row_index is not None:

@@ -117,6 +117,13 @@ class BaseControlAdapter:
         if self.report:
             self.report.add_step(name, data)
 
+    def _should_auto_first(self, value: Any) -> bool:
+        if value is None:
+            return True
+        if isinstance(value, str) and value.strip() == "":
+            return True
+        return value == "__AUTO_FIRST__"
+
     def _latest_visible_panel(self, page: Page, selector: str, *, panel_type: str) -> Locator:
         """
         获取最新打开的可见下拉面板。
@@ -182,6 +189,19 @@ class SelectAdapter(BaseControlAdapter):
             self.probe.select_dropdown_selector(),
             panel_type="select",
         )
+        if self._should_auto_first(value):
+            option = self._first_select_option(panel)
+            if option is None:
+                raise ElementNotFoundError(
+                    "未找到可用下拉选项",
+                    code="SELECT_OPTION_NOT_FOUND",
+                    context={"value": value, "panel": "select"},
+                    url=content.page.url,
+                )
+            option.click()
+            selected = (option.text_content() or "").strip()
+            self._report_step("form.select.auto_first", {"selected": selected})
+            return selected
         value_text = str(value)
         option = panel.locator(
             "xpath=.//li[contains(@class,'el-select-dropdown__item')][normalize-space()="
@@ -207,6 +227,27 @@ class SelectAdapter(BaseControlAdapter):
             ".el-select .el-select__selected-item, .ant-select-selection-item"
         ).first.text_content()
         return (text or "").strip()
+
+    def _first_select_option(self, panel: Locator) -> Optional[Locator]:
+        self.waiter.until(
+            lambda: panel.locator(
+                ".el-select-dropdown__item, .ant-select-item-option"
+            ).count()
+            > 0,
+            timeout_ms=8000,
+            reason="等待下拉选项加载",
+        )
+        options = panel.locator(".el-select-dropdown__item:not(.is-disabled)")
+        for idx in range(options.count()):
+            option = options.nth(idx)
+            if (option.text_content() or "").strip():
+                return option
+        options = panel.locator(".ant-select-item-option:not(.ant-select-item-option-disabled)")
+        for idx in range(options.count()):
+            option = options.nth(idx)
+            if (option.text_content() or "").strip():
+                return option
+        return None
 
 
 class DatePickerAdapter(BaseControlAdapter):
@@ -245,6 +286,19 @@ class DictSelectAdapter(BaseControlAdapter):
             ".el-cascader__dropdown:visible, .el-cascader-panel:visible",
             panel_type="cascader",
         )
+        if self._should_auto_first(value):
+            option = self._first_cascader_option(panel)
+            if option is None:
+                raise ElementNotFoundError(
+                    "未找到可用级联选项",
+                    code="CASCADER_OPTION_NOT_FOUND",
+                    context={"value": value, "panel": "cascader"},
+                    url=content.page.url,
+                )
+            option.click()
+            selected = (option.text_content() or "").strip()
+            self._report_step("form.cascader.auto_first", {"selected": selected})
+            return selected
         value_text = str(value)
         option = panel.locator(f"xpath=.//li[normalize-space()='{value_text}']")
         if option.count() == 0:
@@ -260,6 +314,23 @@ class DictSelectAdapter(BaseControlAdapter):
     def get(self, content: Locator) -> Any:
         label = content.locator(".el-cascader__label").first.text_content()
         return (label or "").strip()
+
+    def _first_cascader_option(self, panel: Locator) -> Optional[Locator]:
+        self.waiter.until(
+            lambda: panel.locator("li").count() > 0,
+            timeout_ms=8000,
+            reason="等待级联选项加载",
+        )
+        options = panel.locator("li")
+        for idx in range(options.count()):
+            option = options.nth(idx)
+            class_name = (option.get_attribute("class") or "").lower()
+            if "is-disabled" in class_name or "disabled" in class_name:
+                continue
+            text = (option.text_content() or "").strip()
+            if text:
+                return option
+        return None
 
 
 class JsonInputAdapter(BaseControlAdapter):
@@ -353,6 +424,24 @@ class RadioAdapter(BaseControlAdapter):
             - 选项文本存在空格/换行导致匹配失败
             - content 作用域错误导致误选
         """
+        if self._should_auto_first(value):
+            options = self._option_locators(content)
+            if options.count() == 0:
+                error = ActionFailedError(
+                    "未找到单选项",
+                    code="RADIO_OPTION_NOT_FOUND",
+                    context={"value": value, "control_type": self.control_type.value},
+                    url=content.page.url,
+                )
+                if self.report:
+                    self.report.add_error(error)
+                raise error
+            option = options.first
+            value_text = self._option_text(option)
+            option.click()
+            self._report_step("form.radio.auto_first", {"value": value_text})
+            return value_text
+
         value_text = str(value).strip()
         option = self._find_option(content, value_text)
         if option is None:
@@ -540,6 +629,23 @@ class CheckboxAdapter(BaseControlAdapter):
             - 选项文本与传入值不一致
             - 选项被禁用无法点击
         """
+        if self._should_auto_first(value):
+            options = self._option_map(content)
+            if not options:
+                error = ActionFailedError(
+                    "未找到多选项",
+                    code="CHECKBOX_OPTION_NOT_FOUND",
+                    context={"missing": [], "available": []},
+                    url=content.page.url,
+                )
+                if self.report:
+                    self.report.add_error(error)
+                raise error
+            first_label = next(iter(options.keys()))
+            options[first_label].click()
+            self._report_step("form.checkbox.auto_first", {"value": first_label})
+            return [first_label]
+
         target_values = self._normalize_values(value)
         options = self._option_map(content)
         missing = [val for val in target_values if val not in options]
@@ -1202,6 +1308,30 @@ class TreeSelectAdapter(BaseControlAdapter):
             - 面板未展开导致节点不可见
             - 搜索未命中导致节点不可见
         """
+        if self._should_auto_first(value):
+            trigger = content.locator(".el-tree-select, .el-select, .ant-select").first
+            trigger.click()
+            panel = self._latest_visible_panel(
+                content.page,
+                self.probe.tree_dropdown_selector(),
+                panel_type="tree_select",
+            )
+            node = self._first_tree_node(panel)
+            if node is None:
+                error = ActionFailedError(
+                    "未找到可用树节点",
+                    code="TREE_NODE_NOT_FOUND",
+                    context={"value": value},
+                    url=content.page.url,
+                )
+                if self.report:
+                    self.report.add_error(error)
+                raise error
+            node.click()
+            selected = (node.text_content() or "").strip()
+            self._report_step("form.tree_select.auto_first", {"value": selected})
+            return selected
+
         value_text = str(value).strip()
         trigger = content.locator(".el-tree-select, .el-select, .ant-select").first
         trigger.click()
@@ -1312,6 +1442,20 @@ class TreeSelectAdapter(BaseControlAdapter):
                 return node
         return None
 
+    def _first_tree_node(self, panel: Locator) -> Optional[Locator]:
+        self.waiter.until(
+            lambda: panel.locator(".el-tree-node__label, .ant-tree-title").count() > 0,
+            timeout_ms=8000,
+            reason="等待树节点加载",
+        )
+        nodes = panel.locator(".el-tree-node__label, .ant-tree-title")
+        for idx in range(nodes.count()):
+            node = nodes.nth(idx)
+            text = (node.text_content() or "").strip()
+            if text:
+                return node
+        return None
+
     def _expand_node_if_needed(self, node: Locator) -> None:
         expand_icon = node.locator(
             "xpath=ancestor::*[contains(@class,'el-tree-node') or contains(@class,'ant-tree-node')][1]"
@@ -1368,10 +1512,11 @@ class RemoteSelectAdapter(BaseControlAdapter):
         """
         has_select = content.locator(".el-select, .ant-select").count() > 0
         has_search = content.locator(self.probe.select_search_input_selector()).count() > 0
-        has_virtual_panel = (
-            content.page.locator(".el-select-dropdown__wrap, .rc-virtual-list").count() > 0
-        )
-        return has_select and (has_search or has_virtual_panel)
+        has_search_class = content.locator(
+            ".el-select--filterable, .el-select.is-filterable, "
+            ".ant-select-show-search, .ant-select-auto-complete, .ant-select-search"
+        ).count() > 0
+        return has_select and (has_search or has_search_class)
 
     def fill(self, content: Locator, value: Any) -> Any:
         """
@@ -1394,7 +1539,6 @@ class RemoteSelectAdapter(BaseControlAdapter):
             - 远程接口未返回数据
             - 目标项不在当前视口需滚动
         """
-        value_text = str(value).strip()
         trigger = content.locator(".el-select, .ant-select").first
         trigger.click()
         panel = self._latest_visible_panel(
@@ -1402,6 +1546,29 @@ class RemoteSelectAdapter(BaseControlAdapter):
             self.probe.select_dropdown_selector(),
             panel_type="remote_select",
         )
+        if self._should_auto_first(value):
+            self.waiter.until(
+                lambda: panel.locator(self.probe.select_option_selector()).count() > 0,
+                timeout_ms=8000,
+                reason="等待远程选项加载",
+            )
+            option = self._first_remote_option(panel)
+            if option is None:
+                error = ActionFailedError(
+                    "远程选项未找到",
+                    code="REMOTE_SELECT_OPTION_NOT_FOUND",
+                    context={"value": value},
+                    url=panel.page.url,
+                )
+                if self.report:
+                    self.report.add_error(error)
+                raise error
+            option.click()
+            selected = (option.text_content() or "").strip()
+            self._report_step("form.remote_select.auto_first", {"value": selected})
+            return selected
+
+        value_text = str(value).strip()
         search_input = content.locator(self.probe.select_search_input_selector())
         if search_input.count() > 0:
             search_input.first.fill(value_text)
@@ -1518,6 +1685,19 @@ class RemoteSelectAdapter(BaseControlAdapter):
             if text:
                 texts.append(text)
         return texts
+
+    def _first_remote_option(self, panel: Locator) -> Optional[Locator]:
+        options = panel.locator(".el-select-dropdown__item:not(.is-disabled)")
+        for idx in range(options.count()):
+            option = options.nth(idx)
+            if (option.text_content() or "").strip():
+                return option
+        options = panel.locator(".ant-select-item-option:not(.ant-select-item-option-disabled)")
+        for idx in range(options.count()):
+            option = options.nth(idx)
+            if (option.text_content() or "").strip():
+                return option
+        return None
 
 
 class FormUtils:
