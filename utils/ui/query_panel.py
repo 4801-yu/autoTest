@@ -285,7 +285,7 @@ class QueryPanel:
 
         # 2) 初始表格抽样
         try:
-            initial_rows = table.get_rows(limit=5, columns=labels, as_columns=True)
+            initial_columns = table.get_rows(limit=5, columns=labels, as_columns=True)
         except Exception as exc:
             raise ActionFailedError(
                 "初始表格抽样失败（列名可能不在表头或表格无数据）",
@@ -294,7 +294,7 @@ class QueryPanel:
                 url=self.page.url,
             )
 
-        if not initial_rows:
+        if not initial_columns:
             raise ActionFailedError(
                 "表格无数据，无法执行查询字段一致性校验",
                 code="QUERY_INIT_NO_TABLE_DATA",
@@ -315,7 +315,11 @@ class QueryPanel:
 
             try:
                 # 3.1 从初始 rows 里拿该列值（当前页/limit 内）
-                col_values = [normalize_table_value(r.get(label, "")) for r in initial_rows]
+                if isinstance(initial_columns, dict):
+                    column_values = initial_columns.get(label, [])
+                else:
+                    column_values = initial_columns
+                col_values = [normalize_table_value(value) for value in column_values]
                 non_empty = [v for v in col_values if v not in ("", None)]
 
                 if not non_empty:
