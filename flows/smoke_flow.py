@@ -221,8 +221,23 @@ class SmokeFlow:
             else:
                 # 2) 抽取查询字段元信息
                 try:
-                    titles = self.t.query_panel.get_query_titles()
-                    titles = [t for t in titles if (t.get("label") or "").strip()]
+                    raw_titles = self.t.query_panel.get_query_titles()
+                    titles: List[Dict[str, str]] = []
+                    for item in raw_titles:
+                        if isinstance(item, str):
+                            label = item.strip()
+                            if label:
+                                titles.append({"label": label, "control_type": "unknown"})
+                            continue
+                        if isinstance(item, dict):
+                            label = str(item.get("label", "")).strip()
+                            if label:
+                                titles.append(
+                                    {
+                                        "label": label,
+                                        "control_type": str(item.get("control_type", "unknown")),
+                                    }
+                                )
                     query_check["query_fields"] = titles
 
                     # fields["query"] 只存 label 字符串（SmokePageResult.fields 的类型约束就是 List[str]）
