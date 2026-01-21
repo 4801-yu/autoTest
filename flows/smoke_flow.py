@@ -144,6 +144,7 @@ class SmokeFlow:
         fields: Dict[str, List[str]] = {"form": [], "table": [], "query": []}
         capabilities: Dict[str, bool] = {}
         query_check: Dict[str, Any] = {}
+        report_ctx = getattr(self.t, "report_ctx", None)
 
         page_name = " > ".join(spec.menu_path)
 
@@ -204,14 +205,60 @@ class SmokeFlow:
             if not capabilities["query"]:
                 msg = "声明有查询权限，但 UI 未探测到“查询”按钮"
                 (soft_fails if soft_fail else errors).append(msg)
+                query_check = {"query_fields": [], "sample_fill": {}, "passed": False, "error": msg}
             else:
                 try:
                     titles = self.t.query_panel.get_query_titles()
-                    query_check = {"query_fields": titles, "records": []}
+                    query_check = {"query_fields": titles, "sample_fill": {}, "passed": False, "error": ""}
                     fields["query"].extend(titles)
                     executed.append("query_meta")
+                    if report_ctx:
+                        report_ctx.add_step("query.meta", {"fields": titles})
                 except Exception as e:
-                    errors.append(f"查询字段抽取失败: {e}")
+                    msg = f"查询字段抽取失败: {e}"
+                    soft_fails.append(msg)
+                    query_check = {"query_fields": [], "sample_fill": {}, "passed": False, "error": msg}
+
+                if query_check.get("query_fields"):
+                    try:
+                        fill_map = self.t.query_panel.auto_fill_from_table_sample(
+                            self.t.table_utils,
+                            columns_prefer=["编码", "编号", "名称", "单号", "id", "code", "name", "no"],
+                            sample_row_index=0,
+                        )
+                        query_check["sample_fill"] = fill_map
+                        if report_ctx:
+                            report_ctx.add_step("query.sample_fill", {"fill_map": fill_map})
+                        self.t.query_panel.run_query_and_assert_first_row_matches(
+                            fill_map,
+                            table=self.t.table_utils,
+                            submit_text="查询",
+                            reset_text="重置",
+                            timeout_ms=30000,
+                        )
+                        query_check["passed"] = True
+                        executed.append("query_assert")
+                        if report_ctx:
+                            report_ctx.add_step("query.assert", {"result": "pass", "fill_map": fill_map})
+                    except Exception as e:
+                        msg = f"查询失败: {e}"
+                        query_check["error"] = msg
+                        soft_fails.append(msg)
+                        if report_ctx:
+                            report_ctx.add_step("query.assert", {"result": "fail", "error": msg})
+                    finally:
+                        try:
+                            if self.t.finder.exists("重置", by="text", root=self.t.query_panel.root()):
+                                self.t.query_panel.reset("重置")
+                                self.t.waiter.refresh_complete(timeout_ms=20000)
+                        except Exception:
+                            pass
+                else:
+                    if not query_check.get("error"):
+                        msg = "查询字段为空，无法执行查询"
+                        if msg not in soft_fails:
+                            soft_fails.append(msg)
+                        query_check["error"] = msg
 
         # 4) 新增
         created_criteria: Optional[Dict[str, str]] = None

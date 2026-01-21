@@ -133,8 +133,20 @@ class QueryPanel:
         Returns:
             标签列表。
         """
-        fields = self.form.extract_fields(self.root())
-        return [field.label for field in fields]
+        self.ensure_expanded()
+        try:
+            fields = self.form.extract_fields(self.root())
+            return [field.label for field in fields]
+        except Exception as exc:
+            if self.report:
+                self.report.add_error(exc)
+            labels = [
+                (text or "").strip()
+                for text in self.root()
+                .locator(".el-form-item__label, .ant-form-item-label")
+                .all_text_contents()
+            ]
+            return [label for label in labels if label]
 
     def auto_fill_from_table_sample(
         self,
@@ -233,7 +245,9 @@ class QueryPanel:
         self,
         fill_map: Dict[str, Any],
         *,
+        table: Optional[TableUtils] = None,
         submit_text: str = "查询",
+        reset_text: str = "重置",
         timeout_ms: int = 30000,
     ) -> None:
         """
@@ -241,7 +255,9 @@ class QueryPanel:
 
         Args:
             fill_map: label->value 填充值。
+            table: 可选的 TableUtils，默认自动创建。
             submit_text: 查询按钮文本。
+            reset_text: 重置按钮文本。
             timeout_ms: 等待超时时间。
 
         Returns:
@@ -257,7 +273,10 @@ class QueryPanel:
             - 查询条件未生效或按钮文本不一致
             - 表格首行与查询字段格式不一致
         """
-        table = TableUtils(self.page, self.finder, self.waiter, self.probe, self.report)
+        self.ensure_expanded()
+        if reset_text and self.finder.exists(reset_text, by="text", root=self.root()):
+            self.reset(reset_text)
+        table = table or TableUtils(self.page, self.finder, self.waiter, self.probe, self.report)
         for label, value in fill_map.items():
             self.set(label, value)
         self.submit(submit_text)
@@ -286,6 +305,7 @@ class QueryPanel:
         self,
         max_fields: int = 5,
         *,
+        table: Optional[TableUtils] = None,
         strategy: Literal["prefer_key_fields", "all_possible"] = "prefer_key_fields",
     ) -> List[Dict[str, Any]]:
         """
@@ -293,6 +313,7 @@ class QueryPanel:
 
         Args:
             max_fields: 最大检查字段数。
+            table: 可选的 TableUtils，默认自动创建。
             strategy: 字段选择策略。
 
         Returns:
@@ -309,7 +330,10 @@ class QueryPanel:
             - 查询字段与表格列名不一致
             - 表格无数据导致无法抽样
         """
-        table = TableUtils(self.page, self.finder, self.waiter, self.probe, self.report)
+        self.ensure_expanded()
+        if self.finder.exists("重置", by="text", root=self.root()):
+            self.reset("重置")
+        table = table or TableUtils(self.page, self.finder, self.waiter, self.probe, self.report)
         first_row = table.first_row()
         if not first_row:
             error = ActionFailedError(
@@ -353,7 +377,7 @@ class QueryPanel:
         for label, value in candidates[:max_fields]:
             record = {"field": label, "value": value, "passed": False, "error": ""}
             try:
-                self.run_query_and_assert_first_row_matches({label: value})
+                self.run_query_and_assert_first_row_matches({label: value}, table=table)
                 record["passed"] = True
             except AssertionFailedError as exc:
                 record["error"] = str(exc)
