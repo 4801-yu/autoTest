@@ -13,7 +13,7 @@
 """
 from __future__ import annotations
 
-from typing import Any, Dict, List, Literal, Optional, Tuple, Union
+from typing import Any, Dict, List, Literal, Optional, Sequence, Tuple, Union
 import re
 
 from playwright.sync_api import Locator, Page
@@ -23,7 +23,7 @@ from utils.logger import get_logger
 from utils.reports.report_context import ReportContext
 from utils.element.element_finder import ElementFinder
 from utils.ui.capability_probe import CapabilityProbe
-from utils.ui.form_utils import FormUtils
+from utils.ui.form_utils import FieldMeta, FormUtils
 from utils.ui.table_utils import TableUtils
 from utils.ui.asserts.table_asserts import diff_normalized_rows, normalize_table_value
 from utils.ui.waiter import Waiter
@@ -246,14 +246,14 @@ class QueryPanel:
         return selected
 
     def fill_and_assert(
-            self,
-            query_fields: Union[List[str], List[Dict[str, Any]]],
-            *,
-            table: Optional[TableUtils] = None,
-            submit_text: str = "查询",
-            reset_text: str = "重置",
-            timeout_ms: int = 30000,
-            limit: int = 20,
+        self,
+        query_fields: Sequence[Union[str, Dict[str, Any], FieldMeta]],
+        *,
+        table: Optional[TableUtils] = None,
+        submit_text: str = "查询",
+        reset_text: str = "重置",
+        timeout_ms: int = 30000,
+        limit: int = 20,
     ) -> List[Dict[str, Any]]:
         """
         新逻辑：
@@ -273,14 +273,7 @@ class QueryPanel:
         table = table or TableUtils(self.page, self.finder, self.waiter, self.probe, self.report)
 
         # 1) 解析 labels
-        labels: List[str] = []
-        for item in query_fields:
-            if isinstance(item, str):
-                label = item.strip()
-            else:
-                label = str(item.get("label", "")).strip()
-            if label:
-                labels.append(label)
+        labels = self._normalize_query_labels(query_fields)
 
         if not labels:
             raise ActionFailedError(
@@ -362,10 +355,11 @@ class QueryPanel:
                 record["rows_checked"] = len(result_values)
 
                 # 3.5 断言：该列所有值都包含 a
+                a_norm = normalize_table_value(a)
                 mismatches: List[Dict[str, Any]] = []
                 for idx, v in enumerate(result_values):
                     # v 为空也视为不匹配（因为结果应该满足条件）
-                    if not v or a not in v:
+                    if not a_norm or not v or a_norm not in v:
                         mismatches.append({"row_index": idx, "actual": v})
 
                 if mismatches:
@@ -423,6 +417,24 @@ class QueryPanel:
             self.report.add_step("query.fill_and_assert.summary", {"records": records})
 
         return records
+
+    def _normalize_query_labels(
+        self,
+        query_fields: Sequence[Union[str, Dict[str, Any], FieldMeta]],
+    ) -> List[str]:
+        labels: List[str] = []
+        for item in query_fields:
+            if isinstance(item, FieldMeta):
+                label = (item.label or "").strip()
+            elif isinstance(item, str):
+                label = item.strip()
+            elif isinstance(item, dict):
+                label = str(item.get("label", "")).strip()
+            else:
+                label = str(getattr(item, "label", "")).strip()
+            if label:
+                labels.append(label)
+        return labels
 
     def batch_query_field_consistency_check(
         self,

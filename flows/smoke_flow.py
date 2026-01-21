@@ -221,23 +221,7 @@ class SmokeFlow:
             else:
                 # 2) 抽取查询字段元信息
                 try:
-                    raw_titles = self.t.query_panel.get_query_titles()
-                    titles: List[Dict[str, str]] = []
-                    for item in raw_titles:
-                        if isinstance(item, str):
-                            label = item.strip()
-                            if label:
-                                titles.append({"label": label, "control_type": "unknown"})
-                            continue
-                        if isinstance(item, dict):
-                            label = str(item.get("label", "")).strip()
-                            if label:
-                                titles.append(
-                                    {
-                                        "label": label,
-                                        "control_type": str(item.get("control_type", "unknown")),
-                                    }
-                                )
+                    titles = self.t.query_panel.get_query_titles()
                     query_check["query_fields"] = titles
 
                     # fields["query"] 只存 label 字符串（SmokePageResult.fields 的类型约束就是 List[str]）
@@ -257,14 +241,20 @@ class SmokeFlow:
                 # 3) 如果有字段，执行抽样回填 + 查询校验
                 if query_check["query_fields"]:
                     try:
+                        labels = [t["label"] for t in query_check["query_fields"]]
                         records = self.t.query_panel.fill_and_assert(
-                            query_check["query_fields"],
+                            labels,
                             table=self.t.table_utils,
                             timeout_ms=30000,
                         )
                         query_check["records"] = records
                         query_check["passed"] = all(
                             r["passed"] for r in records if not r["error"].startswith("字段列无可用值"))
+                        failed_records = [
+                            r for r in records if r.get("error") or not r.get("passed", False)
+                        ]
+                        if failed_records:
+                            soft_fails.append(f"查询字段校验失败数: {len(failed_records)}")
 
                     except Exception as e:
                         msg = f"查询失败: {e}"

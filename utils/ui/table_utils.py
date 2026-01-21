@@ -257,7 +257,7 @@ class TableUtils:
             return self.page.locator(
                 ".vxe-table--main-wrapper "
                 ".vxe-table--header-wrapper.body--wrapper "
-                "th:not(.fixed--hidden)"
+                "th[colid]"
             )
 
         # Element UI：主表头（fixed header wrapper 不在 .el-table__header-wrapper 内）
@@ -276,7 +276,7 @@ class TableUtils:
             return self.page.locator(
                 ".vxe-table--main-wrapper "
                 ".vxe-table--body-wrapper.body--wrapper "
-                "tbody tr.vxe-body--row"
+                "tbody tr[rowid]"
             )
 
         # Element UI：主 tbody
@@ -431,9 +431,35 @@ class TableUtils:
         其他：data-colid / data-field / field / data-column-id
         """
         if self.probe.is_vxe_table():
-            cell = row.locator(f"td[colid='{key}'], .vxe-body--column[colid='{key}'], [colid='{key}']")
+            cell = row.locator(f"td[colid='{key}'], .vxe-body--column[colid='{key}']")
             if cell.count() > 0:
                 return cell.first
+
+            row_id = row.get_attribute("rowid")
+            if row_id:
+                fallback_row = self.page.locator(
+                    ".vxe-table--main-wrapper "
+                    ".vxe-table--body-wrapper.body--wrapper "
+                    f"tbody tr[rowid='{row_id}']"
+                )
+                fallback_cell = fallback_row.locator(f"td[colid='{key}']")
+                if fallback_cell.count() > 0:
+                    return fallback_cell.first
+
+            header = self.page.locator(
+                ".vxe-table--main-wrapper "
+                ".vxe-table--header-wrapper.body--wrapper "
+                f"th[colid='{key}']"
+            )
+            if header.count() > 0:
+                try:
+                    header.first.scroll_into_view_if_needed(timeout=2000)
+                except Exception:
+                    pass
+                retry_cell = row.locator(f"td[colid='{key}']")
+                if retry_cell.count() > 0:
+                    return retry_cell.first
+
             return None
 
         selector = (
