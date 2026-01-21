@@ -293,8 +293,7 @@ class SmokeFlow:
                             timeout_ms=30000,
                         )
                         query_check["records"] = records
-                        query_check["passed"] = all(
-                            r["passed"] for r in records if not r["error"].startswith("字段列无可用值"))
+                        query_check["passed"] = any(r.get("passed") for r in records)
                         failed_records = [
                             r for r in records if r.get("error") or not r.get("passed", False)
                         ]

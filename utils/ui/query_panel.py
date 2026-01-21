@@ -284,15 +284,69 @@ class QueryPanel:
             )
 
         # 2) 初始表格抽样
+        missing_records: List[Dict[str, Any]] = []
         try:
             initial_columns = table.get_rows(limit=5, columns=labels, as_columns=True)
+        except ActionFailedError as exc:
+            if exc.code == "TABLE_COLUMN_NOT_FOUND":
+                context = exc.context or {}
+                wanted = context.get("wanted") or labels
+                missing = context.get("missing") or []
+                available = context.get("available") or []
+                if self.report:
+                    self.report.add_step(
+                        "query.init_table.columns_missing",
+                        {
+                            "wanted": wanted[:10],
+                            "missing": missing[:10],
+                            "available": available[:10],
+                        },
+                    )
+                for field in missing:
+                    missing_records.append(
+                        {
+                            "field": field,
+                            "picked_value": "",
+                            "passed": False,
+                            "rows_checked": 0,
+                            "error": (
+                                "列不在表头，已跳过: "
+                                f"wanted={wanted[:5]}, missing={missing[:5]}, available={available[:5]}"
+                            ),
+                        }
+                    )
+                    if self.report:
+                        self.report.add_step(
+                            "query.field.skip",
+                            {"field": field, "reason": "column_not_found"},
+                        )
+                labels = [label for label in labels if label in available]
+                if not labels:
+                    raise ActionFailedError(
+                        "所有字段缺失，无法校验",
+                        code="QUERY_FIELDS_ALL_MISSING",
+                        context={
+                            "wanted": wanted,
+                            "missing": missing,
+                            "available": available,
+                        },
+                        url=self.page.url,
+                    ) from exc
+                initial_columns = table.get_rows(limit=5, columns=labels, as_columns=True)
+            else:
+                raise ActionFailedError(
+                    "初始表格抽样失败（列名可能不在表头或表格无数据）",
+                    code="QUERY_INIT_TABLE_SAMPLE_FAILED",
+                    context={"labels": labels, "limit": limit, "error": str(exc)},
+                    url=self.page.url,
+                ) from exc
         except Exception as exc:
             raise ActionFailedError(
                 "初始表格抽样失败（列名可能不在表头或表格无数据）",
                 code="QUERY_INIT_TABLE_SAMPLE_FAILED",
                 context={"labels": labels, "limit": limit, "error": str(exc)},
                 url=self.page.url,
-            )
+            ) from exc
 
         if not initial_columns:
             raise ActionFailedError(
@@ -303,6 +357,7 @@ class QueryPanel:
             )
 
         records: List[Dict[str, Any]] = []
+        records.extend(missing_records)
 
         for label in labels:
             record = {
