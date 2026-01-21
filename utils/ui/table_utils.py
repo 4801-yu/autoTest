@@ -2,18 +2,36 @@
 模块职责:
     TableUtils 是表格语义中心，统一 vxe/非vxe 表格列解析、按列名取值与行操作。
 
+关键设计点（基于 element.txt）:
+    - vxe：rowid 标识行；colid(如 col_22) 标识列；
+      表头 th[colid] 与行 td[colid] 一一对应，取值必须优先走 colid 绑定。
+    - vxe 固定列会渲染 fixed-left/right 的重复 header/body：
+      必须限定在 .vxe-table--main-wrapper 的 body--wrapper/header body--wrapper 读取，避免重复。
+
 典型使用方式:
     table = TableUtils(page, finder, waiter, probe, report)
-    rows = table.get_rows()
+
+    # 1) 默认：按行返回
+    rows = table.get_rows(limit=20)
+
+    # 2) rich：单元格带 name/index/key/value
+    rows_rich = table.get_rows(limit=20, rich=True)
+
+    # 3) 指定列：按行返回（仅这些列）
+    rows = table.get_rows(columns=["客户编码", "客户名称"])
+
+    # 4) 按列返回：输入列名获取该列所有行的值
+    codes = table.get_rows(columns=["客户编码"], as_columns=True)
 
 常见失败原因与排查:
-    - 表头和数据列错位（检查列解析逻辑）
-    - 表格未渲染完成（使用 Waiter.table_ready）
+    - 表头与数据列错位：优先检查 colid/key 是否正确提取与绑定
+    - 读取到重复表头/行：检查是否误读 fixed-left/right wrapper
+    - 表格未渲染：使用 Waiter.table_ready / refresh_complete
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Union
 
 from playwright.sync_api import Locator, Page
 
@@ -33,7 +51,7 @@ class ColumnMeta:
 
     name: str
     index: int
-    key: Optional[str] = None
+    key: Optional[str] = None  # vxe: colid (col_22), ant/element: data-field 等
 
 
 class TableUtils:
@@ -49,23 +67,17 @@ class TableUtils:
         probe: CapabilityProbe,
         report: Optional[ReportContext] = None,
     ) -> None:
-        """
-        初始化 TableUtils。
-
-        Args:
-            page: Playwright Page 实例。
-            finder: ElementFinder。
-            waiter: Waiter。
-            probe: CapabilityProbe。
-            report: ReportContext。
-        """
         self.page = page
         self.finder = finder
         self.waiter = waiter
         self.probe = probe
         self.report = report
 
-    def get_columns(self) -> List[ColumnMeta]:
+    # ---------------------------
+    # Public API
+    # ---------------------------
+
+    def get_headers(self) -> List[ColumnMeta]:
         """
         获取表头列信息。
 
@@ -74,57 +86,109 @@ class TableUtils:
         """
         self.waiter.table_ready()
         columns = self._collect_columns()
+
+        # 报告里只展示列名即可
         if self.report:
             self.report.add_table_snapshot([c.name for c in columns], [])
         return columns
 
-    def get_rows(self, limit: Optional[int] = None) -> List[Dict[str, Any]]:
+    def get_rows(
+        self,
+        limit: Optional[int] = 20,
+        *,
+        columns: Optional[List[str]] = None,
+        rich: bool = False,
+        as_columns: bool = False,
+    ) -> Union[
+        List[Dict[str, Any]],
+        List[Dict[str, Dict[str, Any]]],
+        List[Any],
+        Dict[str, List[Any]],
+    ]:
         """
-        获取表格行数据，按列名取值。
+        获取表格数据（支持指定列、rich 输出、按列返回）。
 
         Args:
-            limit: 限制行数。
+            limit: 限制行数（None 表示不限制）。
+            columns: 指定列名列表，仅返回这些列（按“列名语义”匹配）。
+            rich: True 时，单元格返回 {name,index,key,value} 结构。
+            as_columns: True 时按列返回（列向量）。
 
         Returns:
-            行字典列表。
+            - as_columns=False（默认）:
+                - rich=False: List[Dict[str, Any]]
+                - rich=True : List[Dict[str, Dict[str, Any]]]
+            - as_columns=True:
+                - columns 单列: List[Any]
+                - columns 多列: Dict[str, List[Any]]
         """
-        columns = self.get_columns()
+        metas = self.get_headers()
+        selected_names = self._resolve_column_names(metas, columns)
+        meta_by_name = {m.name: m for m in metas}
+
         rows = self._body_rows()
-        data: List[Dict[str, Any]] = []
-        count = rows.count()
+        total = rows.count()
         if limit is not None:
-            count = min(count, limit)
-        for row_idx in range(count):
+            total = min(total, limit)
+
+        data_values: List[Dict[str, Any]] = []
+        data_rich: List[Dict[str, Dict[str, Any]]] = []
+
+        for row_idx in range(total):
             row = rows.nth(row_idx)
             cells = self._data_cells(row)
-            if any(col.key is None for col in columns):
-                self._ensure_cell_alignment(columns, cells, row_idx)
-            row_data: Dict[str, Any] = {}
-            for col in columns:
-                cell = self._cell_by_column(row, cells, col)
-                value = (cell.text_content() or "").strip()
-                row_data[col.name] = value
-            data.append(row_data)
+
+            # 只有当列没有稳定 key 时，才做数量一致性强校验（避免误判）
+            if any(col.key is None for col in metas):
+                self._ensure_cell_alignment(metas, cells, row_idx)
+
+            if rich:
+                row_r: Dict[str, Dict[str, Any]] = {}
+                for name in selected_names:
+                    col = meta_by_name[name]
+                    cell = self._cell_by_column(row, cells, col)
+                    value = (cell.text_content() or "").strip()
+                    row_r[name] = {"name": col.name, "index": col.index, "key": col.key, "value": value}
+                data_rich.append(row_r)
+            else:
+                row_d: Dict[str, Any] = {}
+                for name in selected_names:
+                    col = meta_by_name[name]
+                    cell = self._cell_by_column(row, cells, col)
+                    value = (cell.text_content() or "").strip()
+                    row_d[name] = value
+                data_values.append(row_d)
+
+        # 报告快照：仍以列名展示（rich 时展示结构也可直接落地到 pytest-html）
         if self.report:
-            preview = data[:3]
-            self.report.add_table_snapshot([c.name for c in columns], preview)
-        return data
+            preview = (data_rich if rich else data_values)[:3]
+            self.report.add_table_snapshot(selected_names, preview)
+
+        # 按列返回（输入列名获取列数据）
+        if as_columns:
+            if not selected_names:
+                return {}
+
+            if rich:
+                if len(selected_names) == 1:
+                    k = selected_names[0]
+                    return [r[k]["value"] for r in data_rich]
+                return {k: [r[k]["value"] for r in data_rich] for k in selected_names}
+
+            if len(selected_names) == 1:
+                k = selected_names[0]
+                return [r.get(k, "") for r in data_values]
+            return {k: [r.get(k, "") for r in data_values] for k in selected_names}
+
+        return data_rich if rich else data_values
 
     def first_row(self) -> Dict[str, Any]:
-        """返回首行数据。"""
+        """返回首行数据（兼容旧用法）。"""
         rows = self.get_rows(limit=1)
         return rows[0] if rows else {}
 
     def find_row(self, match: Dict[str, Any]) -> Optional[int]:
-        """
-        根据列名匹配行。
-
-        Args:
-            match: 需要匹配的列名->值。
-
-        Returns:
-            行索引或 None。
-        """
+        """根据列名匹配行。"""
         rows = self.get_rows()
         for idx, row in enumerate(rows):
             if all(row.get(key) == value for key, value in match.items()):
@@ -136,12 +200,7 @@ class TableUtils:
         return None
 
     def click_row(self, index: int) -> None:
-        """
-        点击行。
-
-        Args:
-            index: 行索引。
-        """
+        """点击行。"""
         row = self._body_rows().nth(index)
         if row.count() == 0:
             raise ElementNotFoundError(
@@ -153,13 +212,7 @@ class TableUtils:
         row.click()
 
     def click_action_in_row(self, index: int, action_text: str) -> None:
-        """
-        点击行内按钮。
-
-        Args:
-            index: 行索引。
-            action_text: 按钮文本。
-        """
+        """点击行内按钮。"""
         row = self._body_rows().nth(index)
         button = row.locator(
             f"xpath=.//button[.//span[normalize-space()='{action_text}'] or normalize-space()='{action_text}']"
@@ -174,25 +227,16 @@ class TableUtils:
         button.first.click()
 
     def assert_row_equals(self, index: int, expected: Dict[str, Any]) -> None:
-        """
-        断言行数据与期望一致。
-
-        Args:
-            index: 行索引。
-            expected: 期望数据。
-
-        Raises:
-            AssertionFailedError: 断言失败。
-        """
-        row = self.get_rows(limit=index + 1)
-        if index >= len(row):
+        """断言行数据与期望一致。"""
+        rows = self.get_rows(limit=index + 1)
+        if index >= len(rows):
             raise AssertionFailedError(
                 f"表格行索引越界: {index}",
                 code="TABLE_ROW_OUT_OF_RANGE",
                 context={"index": index},
                 url=self.page.url,
             )
-        actual = row[index]
+        actual = rows[index]
         for key, value in expected.items():
             if actual.get(key) != value:
                 raise AssertionFailedError(
@@ -202,42 +246,97 @@ class TableUtils:
                     url=self.page.url,
                 )
 
+    # ---------------------------
+    # Locators (critical: avoid fixed duplicates)
+    # ---------------------------
+
     def _header_cells(self) -> Locator:
-        """定位表头单元格。"""
+        """定位表头单元格（避免 fixed 重复）。"""
         if self.probe.is_vxe_table():
-            return self.page.locator(".vxe-table--header-wrapper th")
+            # 只取主表头（main-wrapper 下 body--wrapper），避免 fixed-left/right 的重复 header
+            return self.page.locator(
+                ".vxe-table--main-wrapper "
+                ".vxe-table--header-wrapper.body--wrapper "
+                "th:not(.fixed--hidden)"
+            )
+
+        # Element UI：主表头（fixed header wrapper 不在 .el-table__header-wrapper 内）
+        # Ant：优先取主滚动表头（固定列会有副表），native table 兜底
         return self.page.locator(
-            ".el-table__header-wrapper th, .ant-table-thead th, table thead th"
+            ".el-table__header-wrapper th, "
+            ".ant-table-container .ant-table-header thead th, "
+            ".ant-table-thead th, "
+            "table thead th"
         )
 
     def _body_rows(self) -> Locator:
-        """定位表格行。"""
+        """定位表格行（避免 fixed 重复）。"""
         if self.probe.is_vxe_table():
-            return self.page.locator(".vxe-table--body-wrapper tbody tr")
+            # 只取主表体（main-wrapper 下 body--wrapper），避免 fixed-left/right 的重复 rows
+            return self.page.locator(
+                ".vxe-table--main-wrapper "
+                ".vxe-table--body-wrapper.body--wrapper "
+                "tbody tr.vxe-body--row"
+            )
+
+        # Element UI：主 tbody
+        # Ant：主滚动区域 tbody（避免 fixed-left/right 副表）
+        # Native：兜底
         return self.page.locator(
-            ".el-table__body-wrapper tbody tr, .ant-table-tbody tr, table tbody tr"
+            ".el-table__body-wrapper tbody tr.el-table__row, "
+            ".el-table__body-wrapper tbody tr, "
+            ".ant-table-container .ant-table-body tbody tr, "
+            ".ant-table-tbody tr, "
+            "table tbody tr"
         )
+
+    # ---------------------------
+    # Column parsing
+    # ---------------------------
 
     def _collect_columns(self) -> List[ColumnMeta]:
         """
         解析表头列并输出稳定的列元信息。
 
-        Returns:
-            ColumnMeta 列表。
+        vxe：优先使用 th[colid] 作为 key（col_22），并以此实现“表头-数据”严格绑定。
         """
         headers = self._header_cells()
         columns: List[ColumnMeta] = []
+
         for idx in range(headers.count()):
             cell = headers.nth(idx)
             raw_text = (cell.text_content() or "").strip()
             label = self._normalize_header(raw_text)
             key = self._extract_column_key(cell)
+
+            # vxe：没有 colid 的 header 通常是分组/空白，不作为叶子列
+            if self.probe.is_vxe_table() and not key:
+                continue
+
             if self._is_utility_column(cell, label):
                 continue
+
             if not label:
                 label = f"COL_{len(columns)}"
+
             columns.append(ColumnMeta(name=label, index=len(columns), key=key))
-        return columns
+
+        # 防御性去重：按 key 优先，否则按 name
+        dedup: List[ColumnMeta] = []
+        seen_key: set[str] = set()
+        seen_name: set[str] = set()
+        for col in columns:
+            if col.key:
+                if col.key in seen_key:
+                    continue
+                seen_key.add(col.key)
+            else:
+                if col.name in seen_name:
+                    continue
+                seen_name.add(col.name)
+            dedup.append(col)
+
+        return dedup
 
     def _normalize_header(self, text: str) -> str:
         """规范化表头文本，压缩空白。"""
@@ -247,8 +346,8 @@ class TableUtils:
         """
         提取表头与数据列可共享的 key，用于稳定绑定。
 
-        Returns:
-            key 字符串或 None。
+        vxe：th[colid='col_22']
+        其他：data-field/field/data-column-id 等
         """
         candidates = ["data-colid", "colid", "data-field", "field", "data-column-id"]
         for attr in candidates:
@@ -258,13 +357,7 @@ class TableUtils:
         return None
 
     def _is_utility_column(self, cell: Locator, label: str) -> bool:
-        """
-        判断是否为选择/序号等辅助列。
-
-        Args:
-            cell: 表头单元格。
-            label: 规范化后的表头文本。
-        """
+        """判断是否为选择/序号等辅助列。"""
         class_name = (cell.get_attribute("class") or "").lower()
         utility_tokens = [
             "col--checkbox",
@@ -279,25 +372,25 @@ class TableUtils:
             return True
         return label == ""
 
+    # ---------------------------
+    # Cell extraction & binding
+    # ---------------------------
+
     def _data_cells(self, row: Locator) -> List[Locator]:
         """
         获取行内可用的数据单元格列表（已剔除选择/序号列）。
-
-        Args:
-            row: 行 Locator。
-
-        Returns:
-            Locator 列表。
+        注意：vxe 的 td 就是 .vxe-body--column，避免用 "td, .vxe-body--column" 造成重复。
         """
-        cells = row.locator("td, .vxe-body--column")
+        if self.probe.is_vxe_table():
+            cells = row.locator("td.vxe-body--column")
+        else:
+            cells = row.locator("td")
+
         data_cells: List[Locator] = []
         for idx in range(cells.count()):
             cell = cells.nth(idx)
             class_name = (cell.get_attribute("class") or "").lower()
-            if any(
-                token in class_name
-                for token in ["col--checkbox", "col--seq", "col--radio", "selection", "checkbox", "index"]
-            ):
+            if any(token in class_name for token in ["col--checkbox", "col--seq", "col--radio", "selection", "checkbox", "index"]):
                 continue
             data_cells.append(cell)
         return data_cells
@@ -306,13 +399,8 @@ class TableUtils:
         """
         根据 ColumnMeta 获取对应单元格。
 
-        Args:
-            row: 行 Locator。
-            cells: 过滤后的数据单元格列表。
-            column: 列元信息。
-
-        Returns:
-            单元格 Locator。
+        - 有 key：强制按 key(colid/field) 定位
+        - 无 key：退化为 index（并依赖 _ensure_cell_alignment 强校验）
         """
         if column.key:
             cell = self._cell_by_key(row, column.key)
@@ -324,19 +412,30 @@ class TableUtils:
                 context={"column": column.name, "key": column.key},
                 url=self.page.url,
             )
+
+        # 无 key：按 index 取（强校验保证不越界且不错位）
+        if column.index >= len(cells):
+            raise AssertionFailedError(
+                "表格列索引越界，可能存在错位/隐藏列导致的列解析问题",
+                code="TABLE_COLUMN_INDEX_OUT_OF_RANGE",
+                context={"column": column.name, "index": column.index, "cell_count": len(cells)},
+                url=self.page.url,
+            )
         return cells[column.index]
 
     def _cell_by_key(self, row: Locator, key: str) -> Optional[Locator]:
         """
         在行内使用 key 定位单元格。
 
-        Args:
-            row: 行 Locator。
-            key: 列 key。
-
-        Returns:
-            单元格 Locator 或 None。
+        vxe：优先 td[colid='{key}']（严格一一对应）
+        其他：data-colid / data-field / field / data-column-id
         """
+        if self.probe.is_vxe_table():
+            cell = row.locator(f"td[colid='{key}'], .vxe-body--column[colid='{key}'], [colid='{key}']")
+            if cell.count() > 0:
+                return cell.first
+            return None
+
         selector = (
             f"[data-colid='{key}'], [colid='{key}'], [data-field='{key}'], "
             f"[field='{key}'], [data-column-id='{key}']"
@@ -346,20 +445,8 @@ class TableUtils:
             return cell.first
         return None
 
-    def _ensure_cell_alignment(
-        self, columns: List[ColumnMeta], cells: List[Locator], row_idx: int
-    ) -> None:
-        """
-        校验表头与数据单元格数量一致，避免错位。
-
-        Args:
-            columns: 列元信息列表。
-            cells: 行内数据单元格列表。
-            row_idx: 行索引。
-
-        Raises:
-            AssertionFailedError: 数量不一致导致潜在错位。
-        """
+    def _ensure_cell_alignment(self, columns: List[ColumnMeta], cells: List[Locator], row_idx: int) -> None:
+        """校验表头与数据单元格数量一致，避免错位。"""
         if len(cells) != len(columns):
             raise AssertionFailedError(
                 "表头列数与行单元格数量不一致，可能导致错位",
@@ -372,3 +459,36 @@ class TableUtils:
                 },
                 url=self.page.url,
             )
+
+    # ---------------------------
+    # Helpers
+    # ---------------------------
+
+    def _resolve_column_names(self, metas: List[ColumnMeta], wanted: Optional[List[str]]) -> List[str]:
+        """
+        将输入列名解析为实际列名（去空白、大小写不敏感），并做存在性校验。
+        """
+        available = [m.name for m in metas]
+        if not wanted:
+            return available
+
+        norm = lambda s: " ".join(str(s).split()).strip().lower()
+        mapping = {norm(name): name for name in available}
+
+        resolved: List[str] = []
+        missing: List[str] = []
+        for w in wanted:
+            real = mapping.get(norm(w))
+            if real:
+                resolved.append(real)
+            else:
+                missing.append(w)
+
+        if missing:
+            raise AssertionFailedError(
+                "指定列名在表头中不存在",
+                code="TABLE_COLUMN_NOT_FOUND",
+                context={"wanted": wanted, "missing": missing, "available": available},
+                url=self.page.url,
+            )
+        return resolved

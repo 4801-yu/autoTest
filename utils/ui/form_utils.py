@@ -1574,31 +1574,46 @@ class FormUtils:
 
     def extract_fields(self, root: Locator) -> List[FieldMeta]:
         """
-        抽取表单字段元信息。
-
-        Args:
-            root: 表单根节点。
-
-        Returns:
-            FieldMeta 列表。
+        抽取表单字段元信息（查询区/弹窗通用）。
+        关键：对 label 读取必须“非阻塞”，避免某个 form-item 缺 label 导致 30s 卡死。
         """
         fields: List[FieldMeta] = []
-        items = root.locator(".el-form-item, .ant-form-item, .form-item")
+
+        items = root.locator(".el-form-item:visible, .ant-form-item:visible, .form-item:visible")
         for i in range(items.count()):
             item = items.nth(i)
-            label_raw = (
-                item.locator(".el-form-item__label, .ant-form-item-label").text_content() or ""
-            ).strip()
+
+            # 1) label：必须先判断存在；读取用短超时；失败直接跳过该项
+            label_loc = item.locator(
+                ".el-form-item__label, .ant-form-item-label, .form-item__label, label"
+            )
+            if label_loc.count() == 0:
+                continue
+            try:
+                label_raw = (label_loc.first.text_content(timeout=600) or "").strip()
+            except Exception:
+                continue
+
             label = self._normalize_label(label_raw)
             if not label:
                 continue
-            content = item.locator(".el-form-item__content, .ant-form-item-control, .form-item__content")
-            required = item.locator(".is-required, .ant-form-item-required").count() > 0
-            control_type = self.detect_control(content)
-            placeholder = (
-                content.locator("input, textarea").first.get_attribute("placeholder") or ""
+
+            # 2) content：允许不存在（某些布局特殊），后续 detect_control 会兜底
+            content = item.locator(
+                ".el-form-item__content, .ant-form-item-control, .form-item__content"
             )
+            required = item.locator(".is-required, .ant-form-item-required").count() > 0
+
+            control_type = self.detect_control(content)
+
+            placeholder = ""
+            try:
+                placeholder = content.locator("input, textarea").first.get_attribute("placeholder") or ""
+            except Exception:
+                placeholder = ""
+
             disabled = content.locator("[disabled]").count() > 0
+
             fields.append(
                 FieldMeta(
                     label=label,
@@ -1610,6 +1625,7 @@ class FormUtils:
                     raw_selectors={"item_index": str(i)},
                 )
             )
+
         if self.report:
             labels = [f.label for f in fields]
             self.report.add_step("form.extract_fields", {"labels": labels, "count": len(labels)})

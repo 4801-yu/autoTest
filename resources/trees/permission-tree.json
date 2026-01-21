@@ -44,42 +44,6 @@
             ]
           },
           {
-            "menuName": "供应商列表",
-            "path": "/basic-data/basic-data/supplier-list",
-            "children": [
-              {
-                "menuName": "供应商列表",
-                "path": "/supplier/list/list",
-                "children": [
-                  {
-                    "menuName": "查询",
-                    "path": "/supplier/list"
-                  },
-                  {
-                    "menuName": "新增",
-                    "path": "/supplier/save"
-                  },
-                  {
-                    "menuName": "导入",
-                    "path": "/supplier/import"
-                  },
-                  {
-                    "menuName": "导出",
-                    "path": "/supplier/export"
-                  },
-                  {
-                    "menuName": "批量删除",
-                    "path": "/supplier/deleteBatch"
-                  },
-                  {
-                    "menuName": "编辑",
-                    "path": "/supplier/edit"
-                  }
-                ]
-              }
-            ]
-          },
-          {
             "menuName": "物料列表",
             "path": "/basic-data/basic-data/material-list",
             "children": [
@@ -110,46 +74,6 @@
                   {
                     "menuName": "编辑",
                     "path": "/material/edit"
-                  }
-                ]
-              }
-            ]
-          },
-          {
-            "menuName": "单位列表",
-            "path": "/basic-data/basic-data/unit-list",
-            "children": [
-              {
-                "menuName": "单位列表",
-                "path": "/unit/list/list",
-                "children": [
-                  {
-                    "menuName": "查询",
-                    "path": "/unit/list"
-                  },
-                  {
-                    "menuName": "新增",
-                    "path": "/unit/save"
-                  },
-                  {
-                    "menuName": "导入",
-                    "path": "/unit/import"
-                  },
-                  {
-                    "menuName": "导出",
-                    "path": "/unit/export"
-                  },
-                  {
-                    "menuName": "批量删除",
-                    "path": "/unit/deleteBatch"
-                  },
-                  {
-                    "menuName": "编辑",
-                    "path": "/unit/edit"
-                  },
-                  {
-                    "menuName": "复制",
-                    "path": "/unit/copy"
                   }
                 ]
               }

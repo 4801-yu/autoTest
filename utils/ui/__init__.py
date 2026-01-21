@@ -1,14 +1,3 @@
-"""
-模块职责:
-    UI 工具模块导出入口。
-
-典型使用方式:
-    from utils.ui import FormUtils, DialogUtils, TableUtils, Waiter
-
-常见失败原因与排查:
-    - 未正确初始化 CapabilityProbe/ElementFinder 导致定位失败
-"""
-
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any

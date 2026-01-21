@@ -55,21 +55,17 @@ class BaseTest:
     _MENU_ROOT = ".el-menu, .ant-menu"
     _GOTO_TIMEOUT_MS = 15000
 
-    def setup_method(self, method):
+    def setup_method(self):
         self._ensure_injected()
         self._start_time = time.time()
-        logger.info(f"开始测试: {method.__name__}")
+        logger.info(f"开始测试")
 
         if getattr(self, "LOGIN_REQUIRED", False):
             self.login()
 
-    def teardown_method(self, method):
+    def teardown_method(self):
         elapsed = time.time() - getattr(self, "_start_time", time.time())
-        logger.info(f"测试完成: {method.__name__}，耗时: {elapsed:.2f}s")
-
-        # 成功截图默认关闭；失败截图由 conftest 统一处理
-        if test_config.SCREENSHOT.get("on_success", False):
-            self.capture_artifact(f"success_{method.__name__}", full_page=True)
+        logger.info(f"测试完成，耗时: {elapsed:.2f}s")
 
     # ------------------------- 注入校验 -------------------------
     def _ensure_injected(self) -> None:

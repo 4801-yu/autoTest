@@ -130,7 +130,7 @@ class Notification:
         def _has_error() -> bool:
             title = self._read_title() or ""
             message = self._read_message() or ""
-            return "失败" in title or "错误" in title or "失败" in message or "错误" in message
+            return "异常" in title or "失败" in title or "异常" in message or "失败" in message
 
         try:
             self._wait_notification(timeout_ms)

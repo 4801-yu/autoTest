@@ -13,7 +13,7 @@
 """
 from __future__ import annotations
 
-from typing import Any, Dict, List, Literal, Optional
+from typing import Any, Dict, List, Literal, Optional, Tuple, Union
 import re
 
 from playwright.sync_api import Locator, Page
@@ -126,17 +126,21 @@ class QueryPanel:
         if self.report:
             self.report.add_step("query.reset", {"text": button_text})
 
-    def get_query_titles(self) -> List[str]:
+    def get_query_titles(self) -> List[Dict[str, str]]:
         """
-        获取查询字段标题列表。
-
-        Returns:
-            标签列表。
+        获取查询字段信息列表（label + control_type）。
         """
         self.ensure_expanded()
         try:
-            fields = self.form.extract_fields(self.root())
-            return [field.label for field in fields]
+            fields = self.form.extract_fields(self.root())  # List[FieldMeta]
+            return [
+                {
+                    "label": (f.label or "").strip(),
+                    "control_type": f.control_type.value,  # ControlType -> str
+                }
+                for f in fields
+                if (f.label or "").strip()
+            ]
         except Exception as exc:
             if self.report:
                 self.report.add_error(exc)
@@ -146,7 +150,7 @@ class QueryPanel:
                 .locator(".el-form-item__label, .ant-form-item-label")
                 .all_text_contents()
             ]
-            return [label for label in labels if label]
+            return [{"label": label, "control_type": "unknown"} for label in labels if label]
 
     def auto_fill_from_table_sample(
         self,
@@ -177,7 +181,7 @@ class QueryPanel:
             - 表格首行为空或列名与查询字段不一致
             - 列值为空/过长/日期范围导致被过滤
         """
-        row = table.get_rows(limit=sample_row_index + 1)
+        row = table.get_rows()
         if sample_row_index >= len(row):
             error = ActionFailedError(
                 "表格抽样行不存在",
@@ -241,65 +245,184 @@ class QueryPanel:
             )
         return selected
 
-    def run_query_and_assert_first_row_matches(
-        self,
-        fill_map: Dict[str, Any],
-        *,
-        table: Optional[TableUtils] = None,
-        submit_text: str = "查询",
-        reset_text: str = "重置",
-        timeout_ms: int = 30000,
-    ) -> None:
+    def fill_and_assert(
+            self,
+            query_fields: Union[List[str], List[Dict[str, Any]]],
+            *,
+            table: Optional[TableUtils] = None,
+            submit_text: str = "查询",
+            reset_text: str = "重置",
+            timeout_ms: int = 30000,
+            limit: int = 20,
+    ) -> List[Dict[str, Any]]:
         """
-        自动填充查询并断言首行结果匹配。
-
-        Args:
-            fill_map: label->value 填充值。
-            table: 可选的 TableUtils，默认自动创建。
-            submit_text: 查询按钮文本。
-            reset_text: 重置按钮文本。
-            timeout_ms: 等待超时时间。
+        新逻辑：
+        - 输入 query_fields（字段列表/字段元信息列表）
+        - 初始抓取表格数据（仅这些列）
+        - 对每个字段：
+            1) 取该列所有值
+            2) 任取一个非空值 a
+            3) 填入查询框并查询
+            4) 再取该列所有值
+            5) 断言：所有值都包含 a（normalize 后 contains）
 
         Returns:
-            None。
-
-        Raises:
-            AssertionFailedError: 查询结果与期望不一致。
-
-        示例:
-            panel.run_query_and_assert_first_row_matches({"编号": "A001"})
-
-        排查点:
-            - 查询条件未生效或按钮文本不一致
-            - 表格首行与查询字段格式不一致
+            records: 每个字段一条记录（passed/value/rows_checked/error）
         """
         self.ensure_expanded()
-        if reset_text and self.finder.exists(reset_text, by="text", root=self.root()):
-            self.reset(reset_text)
         table = table or TableUtils(self.page, self.finder, self.waiter, self.probe, self.report)
-        for label, value in fill_map.items():
-            self.set(label, value)
-        self.submit(submit_text)
-        self.waiter.refresh_complete(timeout_ms=timeout_ms)
-        first_row = table.first_row()
-        normalized_expected = {k: normalize_table_value(v) for k, v in fill_map.items()}
-        normalized_actual = {k: normalize_table_value(first_row.get(k, "")) for k in fill_map}
-        # 使用统一标准化规则对比，减少格式差异导致的误报。
-        diff = diff_normalized_rows(normalized_expected, normalized_actual)
-        if diff:
-            error = AssertionFailedError(
-                "查询结果与期望不一致",
-                code="QUERY_RESULT_MISMATCH",
-                context={"fill_map": fill_map, "first_row": first_row, "normalized_diff": diff},
+
+        # 1) 解析 labels
+        labels: List[str] = []
+        for item in query_fields:
+            if isinstance(item, str):
+                label = item.strip()
+            else:
+                label = str(item.get("label", "")).strip()
+            if label:
+                labels.append(label)
+
+        if not labels:
+            raise ActionFailedError(
+                "query_fields 为空",
+                code="QUERY_FIELDS_EMPTY",
+                context={"query_fields": query_fields},
                 url=self.page.url,
             )
-            if self.report:
-                self.report.add_error(error)
-                self.report.add_table_snapshot(list(first_row.keys()), [first_row])
-            raise error
+
+        # 2) 初始表格抽样
+        try:
+            initial_rows = table.get_rows(limit=5, columns=labels, as_columns=True)
+        except Exception as exc:
+            raise ActionFailedError(
+                "初始表格抽样失败（列名可能不在表头或表格无数据）",
+                code="QUERY_INIT_TABLE_SAMPLE_FAILED",
+                context={"labels": labels, "limit": limit, "error": str(exc)},
+                url=self.page.url,
+            )
+
+        if not initial_rows:
+            raise ActionFailedError(
+                "表格无数据，无法执行查询字段一致性校验",
+                code="QUERY_INIT_NO_TABLE_DATA",
+                context={"labels": labels, "limit": limit},
+                url=self.page.url,
+            )
+
+        records: List[Dict[str, Any]] = []
+
+        for label in labels:
+            record = {
+                "field": label,
+                "picked_value": "",
+                "passed": False,
+                "rows_checked": 0,
+                "error": "",
+            }
+
+            try:
+                # 3.1 从初始 rows 里拿该列值（当前页/limit 内）
+                col_values = [normalize_table_value(r.get(label, "")) for r in initial_rows]
+                non_empty = [v for v in col_values if v not in ("", None)]
+
+                if not non_empty:
+                    # 该列没可用值，跳过但记录原因（不算 hard fail）
+                    msg = f"字段列无可用值，跳过校验: {label}"
+                    record["error"] = msg
+                    records.append(record)
+                    if self.report:
+                        self.report.add_step("query.field.skip", {"field": label, "reason": "empty_column"})
+                    continue
+
+                # 任取一个值 a（取第一个非空即可，最稳定）
+                a = non_empty[0]
+                record["picked_value"] = a
+
+                # 3.2 重置（避免上一个字段条件残留）
+                if reset_text and self.finder.exists(reset_text, by="text", root=self.root()):
+                    self.reset(reset_text)
+                    self.waiter.refresh_complete(timeout_ms=timeout_ms)
+
+                # 3.3 填入查询框并查询
+                self.set(label, a)
+                self.submit(submit_text)
+                self.waiter.refresh_complete(timeout_ms=timeout_ms)
+
+                # 3.4 再取查询后的结果列
+                result_rows = table.get_rows(limit=limit, columns=[label])
+                if not result_rows:
+                    raise AssertionFailedError(
+                        "查询结果为空",
+                        code="QUERY_RESULT_EMPTY",
+                        context={"field": label, "value": a, "limit": limit},
+                        url=self.page.url,
+                    )
+
+                result_values = [normalize_table_value(r.get(label, "")) for r in result_rows]
+                record["rows_checked"] = len(result_values)
+
+                # 3.5 断言：该列所有值都包含 a
+                mismatches: List[Dict[str, Any]] = []
+                for idx, v in enumerate(result_values):
+                    # v 为空也视为不匹配（因为结果应该满足条件）
+                    if not v or a not in v:
+                        mismatches.append({"row_index": idx, "actual": v})
+
+                if mismatches:
+                    preview = mismatches[:3]
+                    raise AssertionFailedError(
+                        "查询结果列存在不匹配值（contains 校验失败）",
+                        code="QUERY_COLUMN_CONTAINS_MISMATCH",
+                        context={
+                            "field": label,
+                            "expected_contains": a,
+                            "rows_checked": len(result_values),
+                            "mismatch_count": len(mismatches),
+                            "mismatch_preview": preview,
+                        },
+                        url=self.page.url,
+                    )
+
+                record["passed"] = True
+                records.append(record)
+
+                if self.report:
+                    self.report.add_step(
+                        "query.field.assert",
+                        {"field": label, "value": a, "result": "pass", "rows_checked": len(result_values)},
+                    )
+                    # 快照：显示该列（以及前几行）
+                    try:
+                        headers = list(result_rows[0].keys())
+                        self.report.add_table_snapshot(headers, result_rows[:3])
+                    except Exception:
+                        pass
+
+            except Exception as exc:
+                record["error"] = str(exc)
+                records.append(record)
+                if self.report:
+                    self.report.add_error(exc)
+                    self.report.add_step(
+                        "query.field.assert",
+                        {"field": label, "value": record["picked_value"], "result": "fail",
+                         "error": record["error"]},
+                    )
+
+            finally:
+                # 尽量清理：重置一次，避免污染后续字段/后续 CRUD
+                try:
+                    if reset_text and self.finder.exists(reset_text, by="text", root=self.root()):
+                        self.reset(reset_text)
+                        self.waiter.refresh_complete(timeout_ms=20000)
+                except Exception:
+                    pass
+
+        # 总结落地
         if self.report:
-            self.report.add_step("query.assert_first_row", {"result": "pass", "fill_map": fill_map})
-            self.report.add_table_snapshot(list(first_row.keys()), [first_row])
+            self.report.add_step("query.fill_and_assert.summary", {"records": records})
+
+        return records
 
     def batch_query_field_consistency_check(
         self,
@@ -307,32 +430,16 @@ class QueryPanel:
         *,
         table: Optional[TableUtils] = None,
         strategy: Literal["prefer_key_fields", "all_possible"] = "prefer_key_fields",
+        match_mode: Literal["equals", "contains"] = "contains",
+        max_rows: Optional[int] = None,
     ) -> List[Dict[str, Any]]:
         """
-        批量字段一致性校验（抽样值回填并验证）。
-
-        Args:
-            max_fields: 最大检查字段数。
-            table: 可选的 TableUtils，默认自动创建。
-            strategy: 字段选择策略。
-
-        Returns:
-            检查记录列表，每条包含字段/填充值/结果/错误信息。
-
-        Raises:
-            ActionFailedError: 表格或查询字段为空。
-
-        示例:
-            records = panel.batch_query_field_consistency_check(max_fields=3)
-            assert all(item["passed"] for item in records)
-
-        排查点:
-            - 查询字段与表格列名不一致
-            - 表格无数据导致无法抽样
+        批量字段一致性校验：对候选字段逐个回填，并对结果集做逐行匹配校验。
         """
         self.ensure_expanded()
         if self.finder.exists("重置", by="text", root=self.root()):
             self.reset("重置")
+
         table = table or TableUtils(self.page, self.finder, self.waiter, self.probe, self.report)
         first_row = table.first_row()
         if not first_row:
@@ -345,9 +452,11 @@ class QueryPanel:
             if self.report:
                 self.report.add_error(error)
             raise error
+
         query_fields = self.form.extract_fields(self.root())
         normalized_fields = {self._normalize_label(field.label): field.label for field in query_fields}
-        candidates = []
+
+        candidates: List[Tuple[str, Any]] = []
         for column, value in first_row.items():
             normalized = self._normalize_label(column)
             if normalized not in normalized_fields:
@@ -359,7 +468,6 @@ class QueryPanel:
             candidates.append((normalized_fields[normalized], value))
 
         if strategy == "prefer_key_fields":
-            # 关键字段优先策略，先验证编码/名称类字段以提升稳定性。
             candidates.sort(key=lambda item: 0 if self._is_key_field(item[0]) else 1)
 
         if not candidates:
@@ -377,7 +485,7 @@ class QueryPanel:
         for label, value in candidates[:max_fields]:
             record = {"field": label, "value": value, "passed": False, "error": ""}
             try:
-                self.run_query_and_assert_first_row_matches({label: value}, table=table)
+                self.fill_and_assert({label: value}, table=table, match_mode=match_mode, max_rows=max_rows)
                 record["passed"] = True
             except AssertionFailedError as exc:
                 record["error"] = str(exc)
