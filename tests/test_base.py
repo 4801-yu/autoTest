@@ -316,6 +316,7 @@ class BaseTest:
     def submit_dialog(
         self,
         *,
+        title: Optional[str] = None,
         confirm_text: str = "确定",
         success_keyword: str = "成功",
         wait_refresh: bool = True,
@@ -325,19 +326,20 @@ class BaseTest:
         """
         try:
             root = self.dialog_utils.current_root()
-            title = ""
-            try:
-                title = self.dialog_utils.title(root=root)
-            except Exception:
-                pass
+            resolved_title = title
+            if not resolved_title:
+                try:
+                    resolved_title = self.dialog_utils.title(root=root)
+                except Exception:
+                    resolved_title = ""
 
-            self.report_ctx.add_step("dialog.submit.start", {"title": title, "confirm_text": confirm_text})
+            self.report_ctx.add_step("dialog.submit.start", {"title": resolved_title, "confirm_text": confirm_text})
             self.dialog_utils.confirm(text=confirm_text, root=root)
 
             # 快速失败：先取 dialog 内错误（字段红字/后端错误面板等）
             err = self.dialog_utils.get_error()
             if err:
-                self.report_ctx.add_step("dialog.submit.error", {"title": title, "error": err})
+                self.report_ctx.add_step("dialog.submit.error", {"title": resolved_title, "error": err})
                 return False, err
 
             # 允许系统不弹 success，但若弹则等待一下
@@ -358,7 +360,7 @@ class BaseTest:
             except Exception:
                 pass
 
-            self.report_ctx.add_step("dialog.submit.ok", {"title": title})
+            self.report_ctx.add_step("dialog.submit.ok", {"title": resolved_title})
             return True, "OK"
 
         except Exception as exc:

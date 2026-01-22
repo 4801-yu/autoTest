@@ -13,7 +13,7 @@
 """
 from __future__ import annotations
 
-from typing import Any, Dict, List, Literal, Optional, Tuple, Union
+from typing import Any, Dict, List, Literal, Optional, Sequence, Tuple, Union
 import re
 
 from playwright.sync_api import Locator, Page
@@ -23,7 +23,7 @@ from utils.logger import get_logger
 from utils.reports.report_context import ReportContext
 from utils.element.element_finder import ElementFinder
 from utils.ui.capability_probe import CapabilityProbe
-from utils.ui.form_utils import FormUtils
+from utils.ui.form_utils import FieldMeta, FormUtils
 from utils.ui.table_utils import TableUtils
 from utils.ui.asserts.table_asserts import diff_normalized_rows, normalize_table_value
 from utils.ui.waiter import Waiter
@@ -246,14 +246,14 @@ class QueryPanel:
         return selected
 
     def fill_and_assert(
-            self,
-            query_fields: Union[List[str], List[Dict[str, Any]]],
-            *,
-            table: Optional[TableUtils] = None,
-            submit_text: str = "查询",
-            reset_text: str = "重置",
-            timeout_ms: int = 30000,
-            limit: int = 20,
+        self,
+        query_fields: Sequence[Union[str, Dict[str, Any], FieldMeta]],
+        *,
+        table: Optional[TableUtils] = None,
+        submit_text: str = "查询",
+        reset_text: str = "重置",
+        timeout_ms: int = 30000,
+        limit: int = 20,
     ) -> List[Dict[str, Any]]:
         """
         新逻辑：
@@ -273,14 +273,7 @@ class QueryPanel:
         table = table or TableUtils(self.page, self.finder, self.waiter, self.probe, self.report)
 
         # 1) 解析 labels
-        labels: List[str] = []
-        for item in query_fields:
-            if isinstance(item, str):
-                label = item.strip()
-            else:
-                label = str(item.get("label", "")).strip()
-            if label:
-                labels.append(label)
+        labels = self._normalize_query_labels(query_fields)
 
         if not labels:
             raise ActionFailedError(
@@ -291,17 +284,71 @@ class QueryPanel:
             )
 
         # 2) 初始表格抽样
+        missing_records: List[Dict[str, Any]] = []
         try:
-            initial_rows = table.get_rows(limit=5, columns=labels, as_columns=True)
+            initial_columns = table.get_rows(limit=5, columns=labels, as_columns=True)
+        except (ActionFailedError, AssertionFailedError) as exc:
+            if exc.code == "TABLE_COLUMN_NOT_FOUND":
+                context = exc.context or {}
+                wanted = context.get("wanted") or labels
+                missing = context.get("missing") or []
+                available = context.get("available") or []
+                if self.report:
+                    self.report.add_step(
+                        "query.init_table.columns_missing",
+                        {
+                            "wanted": wanted[:10],
+                            "missing": missing[:10],
+                            "available": available[:10],
+                        },
+                    )
+                for field in missing:
+                    missing_records.append(
+                        {
+                            "field": field,
+                            "picked_value": "",
+                            "passed": False,
+                            "rows_checked": 0,
+                            "error": (
+                                "列不在表头，已跳过: "
+                                f"wanted={wanted[:5]}, missing={missing[:5]}, available={available[:5]}"
+                            ),
+                        }
+                    )
+                    if self.report:
+                        self.report.add_step(
+                            "query.field.skip",
+                            {"field": field, "reason": "column_not_found"},
+                        )
+                labels = [label for label in labels if label in available]
+                if not labels:
+                    raise ActionFailedError(
+                        "所有字段缺失，无法校验",
+                        code="QUERY_FIELDS_ALL_MISSING",
+                        context={
+                            "wanted": wanted,
+                            "missing": missing,
+                            "available": available,
+                        },
+                        url=self.page.url,
+                    ) from exc
+                initial_columns = table.get_rows(limit=5, columns=labels, as_columns=True)
+            else:
+                raise ActionFailedError(
+                    "初始表格抽样失败（列名可能不在表头或表格无数据）",
+                    code="QUERY_INIT_TABLE_SAMPLE_FAILED",
+                    context={"labels": labels, "limit": limit, "error": str(exc)},
+                    url=self.page.url,
+                ) from exc
         except Exception as exc:
             raise ActionFailedError(
                 "初始表格抽样失败（列名可能不在表头或表格无数据）",
                 code="QUERY_INIT_TABLE_SAMPLE_FAILED",
                 context={"labels": labels, "limit": limit, "error": str(exc)},
                 url=self.page.url,
-            )
+            ) from exc
 
-        if not initial_rows:
+        if not initial_columns:
             raise ActionFailedError(
                 "表格无数据，无法执行查询字段一致性校验",
                 code="QUERY_INIT_NO_TABLE_DATA",
@@ -310,6 +357,7 @@ class QueryPanel:
             )
 
         records: List[Dict[str, Any]] = []
+        records.extend(missing_records)
 
         for label in labels:
             record = {
@@ -322,7 +370,11 @@ class QueryPanel:
 
             try:
                 # 3.1 从初始 rows 里拿该列值（当前页/limit 内）
-                col_values = [normalize_table_value(r.get(label, "")) for r in initial_rows]
+                if isinstance(initial_columns, dict):
+                    column_values = initial_columns.get(label, [])
+                else:
+                    column_values = initial_columns
+                col_values = [normalize_table_value(value) for value in column_values]
                 non_empty = [v for v in col_values if v not in ("", None)]
 
                 if not non_empty:
@@ -362,10 +414,11 @@ class QueryPanel:
                 record["rows_checked"] = len(result_values)
 
                 # 3.5 断言：该列所有值都包含 a
+                a_norm = normalize_table_value(a)
                 mismatches: List[Dict[str, Any]] = []
                 for idx, v in enumerate(result_values):
                     # v 为空也视为不匹配（因为结果应该满足条件）
-                    if not v or a not in v:
+                    if not a_norm or not v or a_norm not in v:
                         mismatches.append({"row_index": idx, "actual": v})
 
                 if mismatches:
@@ -423,6 +476,24 @@ class QueryPanel:
             self.report.add_step("query.fill_and_assert.summary", {"records": records})
 
         return records
+
+    def _normalize_query_labels(
+        self,
+        query_fields: Sequence[Union[str, Dict[str, Any], FieldMeta]],
+    ) -> List[str]:
+        labels: List[str] = []
+        for item in query_fields:
+            if isinstance(item, FieldMeta):
+                label = (item.label or "").strip()
+            elif isinstance(item, str):
+                label = item.strip()
+            elif isinstance(item, dict):
+                label = str(item.get("label", "")).strip()
+            else:
+                label = str(getattr(item, "label", "")).strip()
+            if label:
+                labels.append(label)
+        return labels
 
     def batch_query_field_consistency_check(
         self,
