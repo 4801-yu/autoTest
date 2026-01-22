@@ -272,85 +272,85 @@ class SmokeFlow:
         }
 
         # 3) 查询字段抽取（声明有“查询”动作才做）
-        # if spec.has_action("查询"):
-        #     # 统一初始化，保证后续不管走哪条分支都有结果可落地
-        #     query_check = {
-        #         "query_fields": [],  # List[{"label":..., "control_type":...}]
-        #         "sample_fill": {},  # Dict[label, value]
-        #         "passed": False,
-        #         "error": "",
-        #     }
-        #
-        #     # 1) 能力探测：声明有查询但 UI 探测不到
-        #     if not capabilities.get("query"):
-        #         msg = "声明有查询权限，但 UI 未探测到“查询”按钮"
-        #         query_check["error"] = msg
-        #         (soft_fails if soft_fail else errors).append(msg)
-        #         if report_ctx:
-        #             report_ctx.add_step("query.assert", {"result": "skip", "error": msg})
-        #
-        #     else:
-        #         # 2) 抽取查询字段元信息
-        #         try:
-        #             titles = self.t.query_panel.get_query_titles()
-        #             query_check["query_fields"] = titles
-        #
-        #             # fields["query"] 只存 label 字符串（SmokePageResult.fields 的类型约束就是 List[str]）
-        #             fields["query"].extend([t["label"] for t in titles])
-        #
-        #             executed.append("query_meta")
-        #             if report_ctx:
-        #                 report_ctx.add_step("query.meta", {"fields": titles})
-        #
-        #         except Exception as e:
-        #             msg = f"查询字段抽取失败: {e}"
-        #             query_check["error"] = msg
-        #             soft_fails.append(msg)
-        #             if report_ctx:
-        #                 report_ctx.add_step("query.meta", {"result": "fail", "error": msg})
-        #
-        #         # 3) 如果有字段，执行抽样回填 + 查询校验
-        #         if query_check["query_fields"]:
-        #             try:
-        #                 labels = [t["label"] for t in query_check["query_fields"]]
-        #                 records = self.t.query_panel.fill_and_assert(
-        #                     labels,
-        #                     table=self.t.table_utils,
-        #                     timeout_ms=30000,
-        #                 )
-        #                 query_check["records"] = records
-        #                 query_check["passed"] = any(r.get("passed") for r in records)
-        #                 failed_records = [
-        #                     r for r in records if r.get("error") or not r.get("passed", False)
-        #                 ]
-        #                 if failed_records:
-        #                     soft_fails.append(f"查询字段校验失败数: {len(failed_records)}")
-        #
-        #             except Exception as e:
-        #                 msg = f"查询失败: {e}"
-        #                 query_check["error"] = msg
-        #                 soft_fails.append(msg)
-        #                 if report_ctx:
-        #                     report_ctx.add_step("query.assert", {"result": "fail", "error": msg})
-        #
-        #             finally:
-        #                 # 3.3 清理：尽量重置，避免污染后续动作
-        #                 try:
-        #                     if self.t.finder.exists("重置", by="text", root=self.t.query_panel.root()):
-        #                         self.t.query_panel.reset("重置")
-        #                         self.t.waiter.refresh_complete(timeout_ms=20000)
-        #                 except Exception:
-        #                     pass
-        #
-        #         else:
-        #             # 4) 字段为空，但没有错误信息时给出明确原因
-        #             if not query_check["error"]:
-        #                 msg = "查询字段为空，无法执行查询"
-        #                 query_check["error"] = msg
-        #                 if msg not in soft_fails:
-        #                     soft_fails.append(msg)
-        #                 if report_ctx:
-        #                     report_ctx.add_step("query.assert", {"result": "skip", "error": msg})
+        if spec.has_action("查询"):
+            # 统一初始化，保证后续不管走哪条分支都有结果可落地
+            query_check = {
+                "query_fields": [],  # List[{"label":..., "control_type":...}]
+                "sample_fill": {},  # Dict[label, value]
+                "passed": False,
+                "error": "",
+            }
+
+            # 1) 能力探测：声明有查询但 UI 探测不到
+            if not capabilities.get("query"):
+                msg = "声明有查询权限，但 UI 未探测到“查询”按钮"
+                query_check["error"] = msg
+                (soft_fails if soft_fail else errors).append(msg)
+                if report_ctx:
+                    report_ctx.add_step("query.assert", {"result": "skip", "error": msg})
+
+            else:
+                # 2) 抽取查询字段元信息
+                try:
+                    titles = self.t.query_panel.get_query_titles()
+                    query_check["query_fields"] = titles
+
+                    # fields["query"] 只存 label 字符串（SmokePageResult.fields 的类型约束就是 List[str]）
+                    fields["query"].extend([t["label"] for t in titles])
+
+                    executed.append("query_meta")
+                    if report_ctx:
+                        report_ctx.add_step("query.meta", {"fields": titles})
+
+                except Exception as e:
+                    msg = f"查询字段抽取失败: {e}"
+                    query_check["error"] = msg
+                    soft_fails.append(msg)
+                    if report_ctx:
+                        report_ctx.add_step("query.meta", {"result": "fail", "error": msg})
+
+                # 3) 如果有字段，执行抽样回填 + 查询校验
+                if query_check["query_fields"]:
+                    try:
+                        labels = [t["label"] for t in query_check["query_fields"]]
+                        records = self.t.query_panel.fill_and_assert(
+                            labels,
+                            table=self.t.table_utils,
+                            timeout_ms=30000,
+                        )
+                        query_check["records"] = records
+                        query_check["passed"] = any(r.get("passed") for r in records)
+                        failed_records = [
+                            r for r in records if r.get("error") or not r.get("passed", False)
+                        ]
+                        if failed_records:
+                            soft_fails.append(f"查询字段校验失败数: {len(failed_records)}")
+
+                    except Exception as e:
+                        msg = f"查询失败: {e}"
+                        query_check["error"] = msg
+                        soft_fails.append(msg)
+                        if report_ctx:
+                            report_ctx.add_step("query.assert", {"result": "fail", "error": msg})
+
+                    finally:
+                        # 3.3 清理：尽量重置，避免污染后续动作
+                        try:
+                            if self.t.finder.exists("重置", by="text", root=self.t.query_panel.root()):
+                                self.t.query_panel.reset("重置")
+                                self.t.waiter.refresh_complete(timeout_ms=20000)
+                        except Exception:
+                            pass
+
+                else:
+                    # 4) 字段为空，但没有错误信息时给出明确原因
+                    if not query_check["error"]:
+                        msg = "查询字段为空，无法执行查询"
+                        query_check["error"] = msg
+                        if msg not in soft_fails:
+                            soft_fails.append(msg)
+                        if report_ctx:
+                            report_ctx.add_step("query.assert", {"result": "skip", "error": msg})
 
         # 4) 新增
         created_criteria: Optional[Dict[str, str]] = None
