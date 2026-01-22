@@ -287,7 +287,7 @@ class QueryPanel:
         missing_records: List[Dict[str, Any]] = []
         try:
             initial_columns = table.get_rows(limit=5, columns=labels, as_columns=True)
-        except ActionFailedError as exc:
+        except (ActionFailedError, AssertionFailedError) as exc:
             if exc.code == "TABLE_COLUMN_NOT_FOUND":
                 context = exc.context or {}
                 wanted = context.get("wanted") or labels

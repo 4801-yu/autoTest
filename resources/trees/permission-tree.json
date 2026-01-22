@@ -8,42 +8,6 @@
         "path": "/basic-data/basic-data",
         "children": [
           {
-            "menuName": "客户列表",
-            "path": "/basic-data/basic-data/customer-list",
-            "children": [
-              {
-                "menuName": "客户列表",
-                "path": "/customer/list/list",
-                "children": [
-                  {
-                    "menuName": "查询",
-                    "path": "/customer/list"
-                  },
-                  {
-                    "menuName": "新增",
-                    "path": "/customer/save"
-                  },
-                  {
-                    "menuName": "导入",
-                    "path": "/customer/import"
-                  },
-                  {
-                    "menuName": "导出",
-                    "path": "/customer/export"
-                  },
-                  {
-                    "menuName": "批量删除",
-                    "path": "/customer/deleteBatch"
-                  },
-                  {
-                    "menuName": "编辑",
-                    "path": "/customer/edit"
-                  }
-                ]
-              }
-            ]
-          },
-          {
             "menuName": "物料列表",
             "path": "/basic-data/basic-data/material-list",
             "children": [
