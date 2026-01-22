@@ -1806,9 +1806,9 @@ class FormUtils:
                 )
             )
 
-        if self.report:
-            labels = [f.label for f in fields]
-            self.report.add_step("form.extract_fields", {"labels": labels, "count": len(labels)})
+        # if self.report:
+        #     labels = [f.label for f in fields]
+        #     self.report.add_step("form.extract_fields", {"labels": labels, "count": len(labels)})
         return fields
 
     def fill(self, root: Locator, label: str, value: Any, *, strict: bool = True) -> Any:

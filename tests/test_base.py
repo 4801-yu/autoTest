@@ -131,7 +131,7 @@ class BaseTest:
         if query_path:
             if self._goto_by_query_path(query_path):
                 self.report_ctx.add_step(
-                    "navigate.goto.ok",
+                    "url导航成功",
                     {"menu_path": " > ".join(menu_path), "query_path": query_path},
                 )
                 return True
@@ -240,7 +240,7 @@ class BaseTest:
                 clicked = self._click_menu_item(menu_root, name, is_last=is_last)
                 if not clicked:
                     self.report_ctx.add_step(
-                        "navigate.menu.click.failed",
+                        "导航栏点击，导航失败",
                         {"item": name, "index": idx, "attempt": attempt},
                     )
                     return False

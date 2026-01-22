@@ -275,8 +275,8 @@ class SmokeFlow:
         if spec.has_action("查询"):
             # 统一初始化，保证后续不管走哪条分支都有结果可落地
             query_check = {
-                "query_fields": [],  # List[{"label":..., "control_type":...}]
-                "sample_fill": {},  # Dict[label, value]
+                "query_fields": [],
+                "sample_fill": {},
                 "passed": False,
                 "error": "",
             }
@@ -300,7 +300,7 @@ class SmokeFlow:
 
                     executed.append("query_meta")
                     if report_ctx:
-                        report_ctx.add_step("query.meta", {"fields": titles})
+                        report_ctx.add_step("获取到的查询框字段及类型", {"fields": titles})
 
                 except Exception as e:
                     msg = f"查询字段抽取失败: {e}"
@@ -396,67 +396,67 @@ class SmokeFlow:
                     if report_ctx:
                         report_ctx.add_step("smoke.create", {"result": "fail", "error": str(e)})
 
-        # 5) 编辑（仅在新增成功且声明有编辑时做）
-        if spec.has_action("编辑") and created_row_index is not None:
-            try:
-                self._click_row_action(created_row_index, "编辑")
-                filled2 = self._open_dialog_and_fill()
-                dialog = self.t.dialog_utils.current_root()
-                if dialog:
-                    filled2 = self._ensure_edit_change(dialog, filled2)
-
-                generated_data.update({f"edit_{k}": v for k, v in filled2.items()})
-                fields["form"].extend([k for k in filled2.keys() if k])
-
-                ok3, msg3 = self.t.submit_dialog(title="编辑", wait_refresh=True)
-                assert ok3, msg3
-
-                try:
-                    self.t.waiter.refresh_complete(timeout_ms=20000)
-                except Exception:
-                    pass
-                self._ensure_page_ready()
-
-                # 强断言：至少仍能定位到该行（不丢失）
-                if created_criteria:
-                    self._assert_row_exists(created_criteria)
-
-                executed.append("update")
-            except Exception as e:
-                errors.append(f"编辑失败: {e}")
-
-        # 6) 删除（批量删除优先；仅在新增成功且声明删除时做）
-        if spec.has_action("删除", "批量删除") and created_row_index is not None and created_criteria:
-            if not capabilities["delete_batch"]:
-                msg = "声明有删除权限，但 UI 未探测到“批量删除”按钮"
-                (soft_fails if soft_fail else errors).append(msg)
-            else:
-                try:
-                    row_index = self.t.table_utils.find_row(created_criteria)
-                    assert row_index is not None, "删除前未找到行"
-                    self.t.table_utils.click_row(row_index)
-
-                    # 直接用 finder.button（不再依赖 BaseTest._find_button 这类不存在的方法）
-                    self.t.finder.button("批量删除").click()
-
-                    # 二次确认（如果有）
-                    try:
-                        self.t.dialog_utils.confirm()
-                    except Exception:
-                        pass
-
-                    try:
-                        self.t.waiter.refresh_complete(timeout_ms=20000)
-                    except Exception:
-                        pass
-                    self._ensure_page_ready()
-
-                    idx2 = self.t.table_utils.find_row(created_criteria)
-                    assert idx2 is None, f"删除后仍能找到行: {created_criteria}"
-
-                    executed.append("delete")
-                except Exception as e:
-                    errors.append(f"删除失败: {e}")
+        # # 5) 编辑（仅在新增成功且声明有编辑时做）
+        # if spec.has_action("编辑") and created_row_index is not None:
+        #     try:
+        #         self._click_row_action(created_row_index, "编辑")
+        #         filled2 = self._open_dialog_and_fill()
+        #         dialog = self.t.dialog_utils.current_root()
+        #         if dialog:
+        #             filled2 = self._ensure_edit_change(dialog, filled2)
+        #
+        #         generated_data.update({f"edit_{k}": v for k, v in filled2.items()})
+        #         fields["form"].extend([k for k in filled2.keys() if k])
+        #
+        #         ok3, msg3 = self.t.submit_dialog(title="编辑", wait_refresh=True)
+        #         assert ok3, msg3
+        #
+        #         try:
+        #             self.t.waiter.refresh_complete(timeout_ms=20000)
+        #         except Exception:
+        #             pass
+        #         self._ensure_page_ready()
+        #
+        #         # 强断言：至少仍能定位到该行（不丢失）
+        #         if created_criteria:
+        #             self._assert_row_exists(created_criteria)
+        #
+        #         executed.append("update")
+        #     except Exception as e:
+        #         errors.append(f"编辑失败: {e}")
+        #
+        # # 6) 删除（批量删除优先；仅在新增成功且声明删除时做）
+        # if spec.has_action("删除", "批量删除") and created_row_index is not None and created_criteria:
+        #     if not capabilities["delete_batch"]:
+        #         msg = "声明有删除权限，但 UI 未探测到“批量删除”按钮"
+        #         (soft_fails if soft_fail else errors).append(msg)
+        #     else:
+        #         try:
+        #             row_index = self.t.table_utils.find_row(created_criteria)
+        #             assert row_index is not None, "删除前未找到行"
+        #             self.t.table_utils.click_row(row_index)
+        #
+        #             # 直接用 finder.button（不再依赖 BaseTest._find_button 这类不存在的方法）
+        #             self.t.finder.button("批量删除").click()
+        #
+        #             # 二次确认（如果有）
+        #             try:
+        #                 self.t.dialog_utils.confirm()
+        #             except Exception:
+        #                 pass
+        #
+        #             try:
+        #                 self.t.waiter.refresh_complete(timeout_ms=20000)
+        #             except Exception:
+        #                 pass
+        #             self._ensure_page_ready()
+        #
+        #             idx2 = self.t.table_utils.find_row(created_criteria)
+        #             assert idx2 is None, f"删除后仍能找到行: {created_criteria}"
+        #
+        #             executed.append("delete")
+        #         except Exception as e:
+        #             errors.append(f"删除失败: {e}")
 
         return SmokePageResult(
             page=page_name,

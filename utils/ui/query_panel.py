@@ -37,13 +37,13 @@ class QueryPanel:
     """
 
     def __init__(
-        self,
-        page: Page,
-        finder: ElementFinder,
-        waiter: Waiter,
-        form: FormUtils,
-        probe: CapabilityProbe,
-        report: Optional[ReportContext] = None,
+            self,
+            page: Page,
+            finder: ElementFinder,
+            waiter: Waiter,
+            form: FormUtils,
+            probe: CapabilityProbe,
+            report: Optional[ReportContext] = None,
     ) -> None:
         """
         初始化 QueryPanel。
@@ -153,11 +153,11 @@ class QueryPanel:
             return [{"label": label, "control_type": "unknown"} for label in labels if label]
 
     def auto_fill_from_table_sample(
-        self,
-        table: TableUtils,
-        *,
-        columns_prefer: Optional[List[str]] = None,
-        sample_row_index: int = 0,
+            self,
+            table: TableUtils,
+            *,
+            columns_prefer: Optional[List[str]] = None,
+            sample_row_index: int = 0,
     ) -> Dict[str, Any]:
         """
         从表格抽样一行数据自动回填查询字段。
@@ -246,17 +246,17 @@ class QueryPanel:
         return selected
 
     def fill_and_assert(
-        self,
-        query_fields: Sequence[Union[str, Dict[str, Any], FieldMeta]],
-        *,
-        table: Optional[TableUtils] = None,
-        submit_text: str = "查询",
-        reset_text: str = "重置",
-        timeout_ms: int = 30000,
-        limit: int = 20,
+            self,
+            query_fields: Sequence[Union[str, Dict[str, Any], FieldMeta]],
+            *,
+            table: Optional[TableUtils] = None,
+            submit_text: str = "查询",
+            reset_text: str = "重置",
+            timeout_ms: int = 30000,
+            limit: int = 20,
     ) -> List[Dict[str, Any]]:
         """
-        新逻辑：
+        逻辑：
         - 输入 query_fields（字段列表/字段元信息列表）
         - 初始抓取表格数据（仅这些列）
         - 对每个字段：
@@ -295,7 +295,7 @@ class QueryPanel:
                 available = context.get("available") or []
                 if self.report:
                     self.report.add_step(
-                        "query.init_table.columns_missing",
+                        "查询面板字段和数据列表字段比对",
                         {
                             "wanted": wanted[:10],
                             "missing": missing[:10],
@@ -317,7 +317,7 @@ class QueryPanel:
                     )
                     if self.report:
                         self.report.add_step(
-                            "query.field.skip",
+                            "未进行查询测试的字段",
                             {"field": field, "reason": "column_not_found"},
                         )
                 labels = [label for label in labels if label in available]
@@ -391,9 +391,9 @@ class QueryPanel:
                 record["picked_value"] = a
 
                 # 3.2 重置（避免上一个字段条件残留）
-                if reset_text and self.finder.exists(reset_text, by="text", root=self.root()):
-                    self.reset(reset_text)
-                    self.waiter.refresh_complete(timeout_ms=timeout_ms)
+                # if reset_text and self.finder.exists(reset_text, by="text", root=self.root()):
+                #     self.reset(reset_text)
+                #     self.waiter.refresh_complete(timeout_ms=timeout_ms)
 
                 # 3.3 填入查询框并查询
                 self.set(label, a)
@@ -441,8 +441,9 @@ class QueryPanel:
 
                 if self.report:
                     self.report.add_step(
-                        "query.field.assert",
-                        {"field": label, "value": a, "result": "pass", "rows_checked": len(result_values)},
+                        "查询后字段验证",
+                        {"field": label, "value": a, "result": "pass", "rows_checked": len(result_values),
+                         "data": result_values},
                     )
                     # 快照：显示该列（以及前几行）
                     try:
@@ -473,13 +474,13 @@ class QueryPanel:
 
         # 总结落地
         if self.report:
-            self.report.add_step("query.fill_and_assert.summary", {"records": records})
+            self.report.add_step("查询最终结果总结", {"records": records})
 
         return records
 
     def _normalize_query_labels(
-        self,
-        query_fields: Sequence[Union[str, Dict[str, Any], FieldMeta]],
+            self,
+            query_fields: Sequence[Union[str, Dict[str, Any], FieldMeta]],
     ) -> List[str]:
         labels: List[str] = []
         for item in query_fields:
@@ -496,13 +497,13 @@ class QueryPanel:
         return labels
 
     def batch_query_field_consistency_check(
-        self,
-        max_fields: int = 5,
-        *,
-        table: Optional[TableUtils] = None,
-        strategy: Literal["prefer_key_fields", "all_possible"] = "prefer_key_fields",
-        match_mode: Literal["equals", "contains"] = "contains",
-        max_rows: Optional[int] = None,
+            self,
+            max_fields: int = 5,
+            *,
+            table: Optional[TableUtils] = None,
+            strategy: Literal["prefer_key_fields", "all_possible"] = "prefer_key_fields",
+            match_mode: Literal["equals", "contains"] = "contains",
+            max_rows: Optional[int] = None,
     ) -> List[Dict[str, Any]]:
         """
         批量字段一致性校验：对候选字段逐个回填，并对结果集做逐行匹配校验。
