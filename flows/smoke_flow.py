@@ -240,6 +240,27 @@ class SmokeFlow:
         }
         records.append({k: v for k, v in payload.items() if v not in (None, "")})
 
+    def _create_row(self) -> tuple[Dict[str, str], Dict[str, Any], int]:
+        self.t.finder.button("新增").click()
+        filled = self._open_dialog_and_fill()
+
+        ok2, msg2 = self.t.submit_dialog(title="新增", wait_refresh=True)
+        assert ok2, msg2
+
+        err_msg = self.t.notification.wait_error(timeout_ms=2000)
+        if err_msg:
+            raise AssertionError(f"新增后错误提示: {err_msg}")
+
+        try:
+            self.t.waiter.refresh_complete(timeout_ms=20000)
+        except Exception:
+            pass
+        self._ensure_page_ready()
+
+        criteria = self._pick_row_criteria(filled)
+        row_index = self._assert_row_exists(criteria)
+        return criteria, filled, row_index
+
     def _ensure_page_ready(self) -> None:
         # 语义等待：页面可交互 + loading 消失 +（可选）table ready
         try:
@@ -256,6 +277,9 @@ class SmokeFlow:
             pass
 
     def run_page(self, spec: PageSpec, soft_fail: bool = True) -> SmokePageResult:
+        return self.run_action(spec, action="ALL", soft_fail=soft_fail)
+
+    def run_action(self, spec: PageSpec, action: str, soft_fail: bool = True) -> SmokePageResult:
         executed: List[str] = []
         soft_fails: List[str] = []
         errors: List[str] = []
@@ -267,6 +291,8 @@ class SmokeFlow:
         stage_records: List[Dict[str, Any]] = []
 
         page_name = " > ".join(spec.menu_path)
+        normalized_action = action.upper() if action else "ALL"
+        declared_actions = [normalized_action] if normalized_action != "ALL" else spec.actions
 
         # 1) 导航
         ok = self.t.navigate_to(spec.menu_path, query_path=spec.query_path)
@@ -285,7 +311,7 @@ class SmokeFlow:
                 page=page_name,
                 menu_path=list(spec.menu_path),
                 query_path=spec.query_path,
-                declared_actions=spec.actions,
+                declared_actions=declared_actions,
                 display_name=page_name,
                 capabilities=capabilities,
                 generated_data=generated_data,
@@ -318,7 +344,7 @@ class SmokeFlow:
                 page=page_name,
                 menu_path=list(spec.menu_path),
                 query_path=spec.query_path,
-                declared_actions=spec.actions,
+                declared_actions=declared_actions,
                 display_name=page_name,
                 capabilities=capabilities,
                 generated_data=generated_data,
@@ -345,7 +371,8 @@ class SmokeFlow:
         self._record_stage(stage_records, "PROBE", "PASSED", "capabilities probed")
 
         # 3) 查询字段抽取（声明有“查询”动作才做）
-        if spec.has_action("查询"):
+        should_query = normalized_action in {"ALL", "QUERY", "CREATE", "UPDATE", "DELETE"}
+        if should_query:
             # 统一初始化，保证后续不管走哪条分支都有结果可落地
             query_check = {
                 "query_fields": [],
@@ -378,7 +405,7 @@ class SmokeFlow:
                     # fields["query"] 只存 label 字符串（SmokePageResult.fields 的类型约束就是 List[str]）
                     fields["query"].extend([t["label"] for t in titles])
 
-                    executed.append("query_meta")
+                    executed.append("QUERY")
                     if report_ctx:
                         report_ctx.add_step("获取到的查询框字段及类型", {"fields": titles})
                     self._record_stage(
@@ -477,7 +504,7 @@ class SmokeFlow:
         created_criteria: Optional[Dict[str, str]] = None
         created_row_index: Optional[int] = None
 
-        if spec.has_action("新增"):
+        if normalized_action in {"ALL", "CREATE"}:
             if not capabilities["create"]:
                 msg = "声明有新增权限，但 UI 未探测到“新增”按钮"
                 (soft_fails if soft_fail else errors).append(msg)
@@ -490,30 +517,12 @@ class SmokeFlow:
                 )
             else:
                 try:
-                    self.t.finder.button("新增").click()
-                    filled = self._open_dialog_and_fill()
-
-                    ok2, msg2 = self.t.submit_dialog(title="新增", wait_refresh=True)
-                    assert ok2, msg2
-
-                    err_msg = self.t.notification.wait_error(timeout_ms=2000)
-                    if err_msg:
-                        raise AssertionError(f"新增后错误提示: {err_msg}")
-
-                    # 刷新/表格稳定
-                    try:
-                        self.t.waiter.refresh_complete(timeout_ms=20000)
-                    except Exception:
-                        pass
-                    self._ensure_page_ready()
-
-                    criteria = self._pick_row_criteria(filled)
-                    created_row_index = self._assert_row_exists(criteria)
+                    criteria, filled, created_row_index = self._create_row()
                     created_criteria = criteria
                     generated_data.update(filled)
                     fields["form"].extend([k for k in filled.keys() if k])
 
-                    executed.append("create")
+                    executed.append("CREATE")
                     if report_ctx:
                         report_ctx.add_step(
                             "smoke.create",
@@ -540,9 +549,97 @@ class SmokeFlow:
         else:
             self._record_stage(stage_records, "CREATE", "SKIPPED", "create not declared")
 
-        if spec.has_action("编辑"):
+        if normalized_action in {"UPDATE"}:
+            if not capabilities.get("update", True):
+                msg = "声明有编辑权限，但 UI 未探测到编辑入口"
+                (soft_fails if soft_fail else errors).append(msg)
+                self._record_stage(
+                    stage_records,
+                    "UPDATE",
+                    "SKIPPED",
+                    msg,
+                    error={"reason_code": "PERMISSION_MISMATCH", "message": msg},
+                )
+            else:
+                try:
+                    if created_row_index is None or created_criteria is None:
+                        created_criteria, filled, created_row_index = self._create_row()
+                        generated_data.update(filled)
+                        fields["form"].extend([k for k in filled.keys() if k])
+                    self._click_row_action(created_row_index, "编辑")
+                    filled2 = self._open_dialog_and_fill()
+                    dialog = self.t.dialog_utils.current_root()
+                    if dialog:
+                        filled2 = self._ensure_edit_change(dialog, filled2)
+                    generated_data.update({f"edit_{k}": v for k, v in filled2.items()})
+                    fields["form"].extend([k for k in filled2.keys() if k])
+                    ok3, msg3 = self.t.submit_dialog(title="编辑", wait_refresh=True)
+                    assert ok3, msg3
+                    try:
+                        self.t.waiter.refresh_complete(timeout_ms=20000)
+                    except Exception:
+                        pass
+                    self._ensure_page_ready()
+                    if created_criteria:
+                        self._assert_row_exists(created_criteria)
+                    executed.append("UPDATE")
+                    self._record_stage(stage_records, "UPDATE", "PASSED", "update ok")
+                except Exception as e:
+                    errors.append(f"编辑失败: {e}")
+                    self._record_stage(
+                        stage_records,
+                        "UPDATE",
+                        "FAILED",
+                        f"update failed: {e}",
+                        error={"reason_code": "UNEXPECTED_EXCEPTION", "message": str(e)},
+                    )
+        elif normalized_action == "ALL" and spec.has_action("编辑"):
             self._record_stage(stage_records, "UPDATE", "SKIPPED", "update not executed")
-        if spec.has_action("删除") or spec.has_action("批量删除"):
+
+        if normalized_action in {"DELETE"}:
+            if not capabilities.get("delete_batch", False):
+                msg = "声明有删除权限，但 UI 未探测到“批量删除”按钮"
+                (soft_fails if soft_fail else errors).append(msg)
+                self._record_stage(
+                    stage_records,
+                    "DELETE",
+                    "SKIPPED",
+                    msg,
+                    error={"reason_code": "PERMISSION_MISMATCH", "message": msg},
+                )
+            else:
+                try:
+                    if created_criteria is None:
+                        created_criteria, filled, created_row_index = self._create_row()
+                        generated_data.update(filled)
+                        fields["form"].extend([k for k in filled.keys() if k])
+                    row_index = self.t.table_utils.find_row(created_criteria)
+                    assert row_index is not None, "删除前未找到行"
+                    self.t.table_utils.click_row(row_index)
+                    self.t.finder.button("批量删除").click()
+                    try:
+                        self.t.dialog_utils.confirm()
+                    except Exception:
+                        pass
+                    try:
+                        self.t.waiter.refresh_complete(timeout_ms=20000)
+                    except Exception:
+                        pass
+                    self._ensure_page_ready()
+                    idx2 = self.t.table_utils.find_row(created_criteria)
+                    assert idx2 is None, f"删除后仍能找到行: {created_criteria}"
+                    executed.append("DELETE")
+                    self._record_stage(stage_records, "DELETE", "PASSED", "delete ok")
+                except Exception as e:
+                    errors.append(f"删除失败: {e}")
+                    self._record_stage(
+                        stage_records,
+                        "DELETE",
+                        "FAILED",
+                        f"delete failed: {e}",
+                        error={"reason_code": "UNEXPECTED_EXCEPTION", "message": str(e)},
+                    )
+        elif normalized_action == "ALL" and (spec.has_action("删除") or spec.has_action("批量删除")):
             self._record_stage(stage_records, "DELETE", "SKIPPED", "delete not executed")
         self._record_stage(
             stage_records,
@@ -654,7 +751,7 @@ class SmokeFlow:
             page=page_name,
             menu_path=list(spec.menu_path),
             query_path=spec.query_path,
-            declared_actions=spec.actions,
+            declared_actions=declared_actions,
             display_name=page_name,
             capabilities=capabilities,
             generated_data=generated_data,

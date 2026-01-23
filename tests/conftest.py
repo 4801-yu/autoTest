@@ -192,9 +192,7 @@ def pytest_html_results_table_header(cells):
     if len(cells) >= 2:
         cells.insert(2, html.th("PATH"))
         cells.insert(3, html.th("QUERY"))
-        cells.insert(4, html.th("ACTIONS"))
-        cells.insert(5, html.th("STAGE"))
-        cells.insert(6, html.th("REASON"))
+        cells.insert(4, html.th("ACTION"))
 
 
 def pytest_html_results_table_row(report, cells):
@@ -211,9 +209,7 @@ def pytest_html_results_table_row(report, cells):
     if len(cells) >= 2:
         cells.insert(2, html.td(html_lib.escape(props.get("PATH", ""))))
         cells.insert(3, html.td(html_lib.escape(props.get("QUERY", ""))))
-        cells.insert(4, html.td(html_lib.escape(props.get("ACTIONS", ""))))
-        cells.insert(5, html.td(html_lib.escape(props.get("STAGE", ""))))
-        cells.insert(6, html.td(html_lib.escape(props.get("REASON", ""))))
+        cells.insert(4, html.td(html_lib.escape(props.get("ACTION", ""))))
 
 
 # ---------------- 失败截图 + ReportContext 落地（唯一入口） ----------------

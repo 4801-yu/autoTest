@@ -186,6 +186,7 @@ class ReportContext:
     actions_declared: List[str] = field(default_factory=list)
     actions_executed: List[str] = field(default_factory=list)
     actions_skipped: List[Dict[str, Any]] = field(default_factory=list)
+    current_action: str = ""
     capabilities: Dict[str, bool] = field(default_factory=dict)
     generated_data: Dict[str, Any] = field(default_factory=dict)
     fields: Dict[str, List[str]] = field(default_factory=lambda: {"form": [], "table": [], "query": []})
@@ -228,6 +229,15 @@ class ReportContext:
     def set_actions(self, actions: List[str]) -> None:
         normalized = [action.upper() for action in actions if action]
         self.actions_declared = list(dict.fromkeys(normalized))
+        if len(self.actions_declared) == 1:
+            self.current_action = self.actions_declared[0]
+
+    def set_action(self, action: str) -> None:
+        if not action:
+            return
+        normalized = action.upper()
+        self.current_action = normalized
+        self.actions_declared = [normalized]
 
     def add_action(self, action: str) -> None:
         if action:
@@ -625,16 +635,11 @@ class ReportContext:
         return ", ".join([artifact.get("path", "") for artifact in self._normalized_artifacts()])
 
     def to_user_properties(self) -> List[tuple[str, str]]:
+        action_value = self.current_action or (self.actions_declared[0] if self.actions_declared else "")
         return [
-            ("DISPLAY_NAME", self.display_name),
             ("PATH", " > ".join(self.menu_path)),
             ("QUERY", self.query_path),
-            ("ACTIONS", ", ".join(self.actions_declared)),
-            ("STAGE", self.result_stage),
-            ("REASON", self.result_reason_code),
-            ("ARTIFACTS", self.summary_artifacts()),
-            ("DATA", self.summarize_data()),
-            ("FIELDS", self.summarize_fields()),
+            ("ACTION", action_value),
         ]
 
     def _details_block(self, title: str, body: str, open_by_default: bool = False) -> str:
@@ -709,6 +714,7 @@ class ReportContext:
             f"executed={','.join(self.actions_executed) or '-'}; "
             f"skipped={len(self.actions_skipped)}"
         )
+        action_value = self.current_action or (self.actions_declared[0] if self.actions_declared else "-")
         metrics = self._build_metrics()
         env_meta = self._env_meta()
         fields_summary = metrics["fields"]
@@ -721,6 +727,7 @@ class ReportContext:
             ("Menu Path", html.escape(decode_escaped_unicode(menu)) or "-"),
             ("Query Path", html.escape(self.query_path) if self.query_path else "-"),
             ("URL", html.escape(url) if url else "-"),
+            ("Action", html.escape(action_value)),
             ("Actions", html.escape(actions)),
             (
                 "Env",

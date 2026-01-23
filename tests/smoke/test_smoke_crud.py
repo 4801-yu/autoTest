@@ -18,8 +18,25 @@ def _ids(spec: PageSpec) -> str:
     return "  ".join(spec.menu_path)
 
 
-def _load_specs() -> list[PageSpec]:
-    return data_registry.permission.pages()
+def _normalize_action(action: str) -> str:
+    mapping = {
+        "查询": "QUERY",
+        "新增": "CREATE",
+        "编辑": "UPDATE",
+        "删除": "DELETE",
+        "导入": "IMPORT",
+        "导出": "EXPORT",
+    }
+    return mapping.get(action, action.upper())
+
+
+def _expand_cases() -> list[tuple[PageSpec, str]]:
+    cases: list[tuple[PageSpec, str]] = []
+    for spec in data_registry.permission.pages():
+        for action in spec.actions:
+            normalized = _normalize_action(action)
+            cases.append((spec, normalized))
+    return cases
 
 
 class TestSmokeCrud(BaseTest):
@@ -30,15 +47,15 @@ class TestSmokeCrud(BaseTest):
     """
     LOGIN_REQUIRED = False
 
-    @pytest.mark.parametrize("spec", _load_specs(), ids=_ids)
-    def test_smoke_page(self, spec: PageSpec, report_ctx):
+    @pytest.mark.parametrize("spec, action", _expand_cases(), ids=lambda c: f"{_ids(c[0])}::{c[1]}")
+    def test_smoke_page(self, spec: PageSpec, action: str, report_ctx):
         display_name = " > ".join(spec.menu_path)
         report_ctx.set_display_name(display_name)
         report_ctx.set_paths(display_name, spec.query_path)
-        report_ctx.set_actions(spec.actions)
+        report_ctx.set_action(action)
 
         flow = SmokeFlow(self)
-        result: SmokePageResult = flow.run_page(spec, soft_fail=True)
+        result: SmokePageResult = flow.run_action(spec, action, soft_fail=True)
         report_ctx.set_capabilities(result.capabilities)
         report_ctx.add_data(result.generated_data)
         report_ctx.add_fields("form", result.fields.get("form", []))
