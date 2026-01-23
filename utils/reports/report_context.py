@@ -14,8 +14,10 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Union
+import base64
 import html
 import json
+import mimetypes
 
 from config.settings import settings
 from utils.helpers import UIAutomationError, write_json
@@ -229,7 +231,7 @@ class ReportContext:
     def add_skipped_action(self, action: str, reason: str = "", message: str = "") -> None:
         if not action:
             return
-        payload = {"action": action.upper(), "reason": reason or "SKIPPED", "message": message}
+        payload = {"action": action.upper(), "reason_code": reason or "SKIPPED", "message": message}
         self.actions_skipped.append(payload)
 
     def set_capabilities(self, capabilities: Dict[str, bool]) -> None:
@@ -532,12 +534,12 @@ class ReportContext:
             "actions": {
                 "declared": self.actions_declared,
                 "executed": self.actions_executed,
-                "skipped": self.actions_skipped,
+                "skipped": self._normalized_skipped_actions(),
             },
             "result": result,
             "steps": self.steps,
-            "errors": self.errors,
-            "soft_fails": self.soft_fails,
+            "errors": self._normalized_errors(self.errors),
+            "soft_fails": self._normalized_errors(self.soft_fails),
             "fields": {
                 "form": self.fields.get("form", []),
                 "query": self.fields.get("query", []),
@@ -547,7 +549,7 @@ class ReportContext:
             "tables": self.tables,
             "dialogs": self.dialogs,
             "notifications": self.notifications,
-            "artifacts": self.artifacts,
+            "artifacts": self._normalized_artifacts(),
         }
 
     def write_context(self) -> Path:
@@ -573,7 +575,7 @@ class ReportContext:
         )
 
     def summary_artifacts(self) -> str:
-        return ", ".join([artifact.get("path", "") for artifact in self.artifacts])
+        return ", ".join([artifact.get("path", "") for artifact in self._normalized_artifacts()])
 
     def to_user_properties(self) -> List[tuple[str, str]]:
         return [
@@ -703,7 +705,8 @@ class ReportContext:
         rows = []
         declared = set(self.actions_declared)
         executed = set(self.actions_executed)
-        skipped_map = {item.get("action"): item for item in self.actions_skipped if item.get("action")}
+        skipped_actions = self._normalized_skipped_actions()
+        skipped_map = {item.get("action"): item for item in skipped_actions if item.get("action")}
         action_list = [a for a in ACTION_ORDER if a in declared or a in executed or a in skipped_map]
         if not action_list:
             return "<div>-</div>"
@@ -714,7 +717,7 @@ class ReportContext:
         for action in action_list:
             if action in skipped_map:
                 status = "SKIPPED"
-                note = skipped_map[action].get("message") or skipped_map[action].get("reason") or ""
+                note = skipped_map[action].get("message") or skipped_map[action].get("reason_code") or ""
             elif action in executed:
                 status = "FAILED" if self.result_status == "FAILED" and self.result_stage == action else "PASSED"
                 note = ""
@@ -753,7 +756,7 @@ class ReportContext:
         return f"<div style='margin-top:6px'>{self._render_kv_table(rows)}</div>"
 
     def _render_evidence(self) -> str:
-        screenshots = [a for a in self.artifacts if a.get("kind") == "screenshot"]
+        screenshots = [a for a in self._normalized_artifacts() if a.get("kind") == "screenshot"]
         screenshots.sort(key=lambda a: a.get("ts", ""))
         screenshot_html = []
         if screenshots:
@@ -761,9 +764,10 @@ class ReportContext:
                 path = artifact.get("path", "")
                 name = artifact.get("name", "")
                 caption = html.escape(name or artifact.get("meta", {}).get("stage", "screenshot"))
+                image_src = self._artifact_image_src(artifact)
                 screenshot_html.append(
                     f"<div style='margin:4px 0'><a href='{html.escape(path)}'>{caption}</a>"
-                    f"<br/><img src='{html.escape(path)}' style='max-width:320px'/></div>"
+                    f"<br/><img src='{html.escape(image_src)}' style='max-width:320px'/></div>"
                 )
             if len(screenshots) > 6:
                 extra = [a.get("path", "") for a in screenshots[6:]]
@@ -792,7 +796,7 @@ class ReportContext:
                 rows.append(
                     f"<div style='color:#c62828'>Missing in table: {html.escape(', '.join(missing))}</div>"
                 )
-            rows.append(f"<pre>{html.escape(_format_json(self.mapping))}</pre>")
+            rows.append(f"<pre>{html.escape(_format_json(self._trim_mapping_candidates(self.mapping)))}</pre>")
         return "".join(rows)
 
     def _render_steps_timeline(self) -> str:
@@ -835,12 +839,23 @@ class ReportContext:
     def _render_raw_attachments(self) -> str:
         essentials = {"context.json", "smoke_result.json", "trace.zip", "video.webm"}
         items = []
-        for artifact in self.artifacts:
+        for artifact in self._normalized_artifacts():
             path = artifact.get("path", "")
             name = artifact.get("name", "")
             marker = " (required)" if Path(path).name in essentials else ""
             items.append(f"<li><a href='{html.escape(path)}'>{html.escape(name or path)}</a>{marker}</li>")
         return "<ul>" + "".join(items) + "</ul>" if items else "<div>-</div>"
+
+    def _trim_mapping_candidates(self, mapping: Dict[str, Any]) -> Dict[str, Any]:
+        trimmed = dict(mapping)
+        candidates = mapping.get("similar_candidates")
+        if isinstance(candidates, dict):
+            limited = {}
+            for key, values in candidates.items():
+                if isinstance(values, list):
+                    limited[key] = values[:3]
+            trimmed["similar_candidates"] = limited
+        return trimmed
 
     def _build_metrics(self) -> Dict[str, Any]:
         return {
@@ -849,9 +864,9 @@ class ReportContext:
                 "query": len(self.fields.get("query", [])),
                 "table": len(self.fields.get("table", [])),
             },
-            "errors_count": len(self.errors),
-            "soft_fails_count": len(self.soft_fails),
-            "artifacts_count": len(self.artifacts),
+            "errors_count": len(self._normalized_errors(self.errors)),
+            "soft_fails_count": len(self._normalized_errors(self.soft_fails)),
+            "artifacts_count": len(self._normalized_artifacts()),
             "query_check": self._query_check_metrics(),
             "crud": self._crud_metrics(),
         }
@@ -918,14 +933,16 @@ class ReportContext:
         return self.steps[-1].get("name", "")
 
     def _last_error_code(self) -> str:
-        if not self.errors:
+        errors = self._normalized_errors(self.errors)
+        if not errors:
             return ""
-        return self.errors[-1].get("code", "")
+        return errors[-1].get("code", "")
 
     def _last_error_message(self) -> str:
-        if not self.errors:
+        errors = self._normalized_errors(self.errors)
+        if not errors:
             return ""
-        return self.errors[-1].get("message", "")
+        return errors[-1].get("message", "")
 
     def _infer_outcome(
         self, name: str, data: Dict[str, Any], error: Optional[Dict[str, Any]]
@@ -969,7 +986,7 @@ class ReportContext:
 
     def _collect_evidence_logs(self) -> List[str]:
         logs: List[str] = []
-        for error in self.errors[-5:]:
+        for error in self._normalized_errors(self.errors)[-5:]:
             logs.append(f"[ERROR] {error.get('code')}: {error.get('message')}")
             context = error.get("context", {})
             if error.get("code") == "WAIT_TIMEOUT":
@@ -982,6 +999,95 @@ class ReportContext:
                 f"[{step.get('outcome')}] {step.get('name')} | {step.get('title')} | {step.get('target', '')}"
             )
         return logs[:200]
+
+    def _normalized_errors(self, items: List[Any]) -> List[Dict[str, Any]]:
+        normalized: List[Dict[str, Any]] = []
+        for item in items:
+            if isinstance(item, dict):
+                message = item.get("message") or item.get("error") or str(item)
+                code = _normalize_reason_code(item.get("code", "UNEXPECTED_EXCEPTION"))
+                normalized.append(
+                    {
+                        "code": code,
+                        "message": message,
+                        "stage": item.get("stage") or self._last_stage(),
+                        "step": item.get("step") or self._last_step_name(),
+                        "context": item.get("context", {}),
+                        "stack": item.get("stack"),
+                        "ts": item.get("ts") or _iso_now(),
+                    }
+                )
+                continue
+            if isinstance(item, str):
+                normalized.append(
+                    self._error_item(
+                        message=item,
+                        code="UNEXPECTED_EXCEPTION",
+                        stage=self._last_stage(),
+                        step=self._last_step_name(),
+                    )
+                )
+                continue
+        return normalized
+
+    def _normalized_artifacts(self) -> List[Dict[str, Any]]:
+        normalized: List[Dict[str, Any]] = []
+        for item in self.artifacts:
+            if isinstance(item, dict):
+                path = item.get("path", "")
+                normalized.append(
+                    {
+                        "kind": item.get("kind") or _guess_artifact_kind(Path(path)),
+                        "name": item.get("name") or Path(path).stem,
+                        "path": Path(path).as_posix(),
+                        "ts": item.get("ts") or _iso_now(),
+                        "meta": item.get("meta", {}),
+                    }
+                )
+                continue
+            if isinstance(item, str):
+                path = Path(item)
+                normalized.append(
+                    {
+                        "kind": _guess_artifact_kind(path),
+                        "name": path.stem,
+                        "path": path.as_posix(),
+                        "ts": _iso_now(),
+                        "meta": {},
+                    }
+                )
+        return normalized
+
+    def _normalized_skipped_actions(self) -> List[Dict[str, Any]]:
+        normalized: List[Dict[str, Any]] = []
+        for item in self.actions_skipped:
+            if isinstance(item, dict):
+                normalized.append(
+                    {
+                        "action": item.get("action"),
+                        "reason_code": item.get("reason_code") or item.get("reason"),
+                        "message": item.get("message", ""),
+                    }
+                )
+        return normalized
+
+    def _artifact_image_src(self, artifact: Dict[str, Any]) -> str:
+        path = artifact.get("path", "")
+        if not path:
+            return ""
+        abs_path = Path(path)
+        if not abs_path.is_absolute():
+            abs_path = settings.RESULTS_DIR / path
+        if not abs_path.exists():
+            return path
+        mime, _ = mimetypes.guess_type(str(abs_path))
+        if not mime:
+            mime = "image/png"
+        try:
+            encoded = base64.b64encode(abs_path.read_bytes()).decode("utf-8")
+        except OSError:
+            return path
+        return f"data:{mime};base64,{encoded}"
 
     def _write_extra_artifact(self, filename: str, payload: Any, name: str) -> None:
         self.ensure_artifacts_dir()

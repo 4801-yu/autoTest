@@ -233,7 +233,7 @@ MappingDiagnostics（建议结构）：
 
 ### 3.3 长期维护策略
 
-- 在仓库内固定 `report_schema_v1.md` 作为契约
+- 在仓库内固定 `docs/report_schema_v1.md` 作为契约
 - ReportContext 的 `to_dict()` 输出必须与 schema 对齐
 - 渲染器（to_html_details）仅依赖 schema，不依赖业务页面差异
 - 大对象禁止直接塞入 steps.data（> 20 items 或 > 2KB 必须 artifact）
