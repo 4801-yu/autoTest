@@ -14,10 +14,6 @@ from utils.logger import get_logger
 logger = get_logger("SmokeMainPaths")
 
 
-def _ids(spec: PageSpec) -> str:
-    return "  ".join(spec.menu_path)
-
-
 def _normalize_action(action: str) -> str:
     mapping = {
         "查询": "QUERY",
@@ -30,12 +26,22 @@ def _normalize_action(action: str) -> str:
     return mapping.get(action, action.upper())
 
 
-def _expand_cases() -> list[tuple[PageSpec, str]]:
-    cases: list[tuple[PageSpec, str]] = []
-    for spec in data_registry.permission.pages():
+def _expand_cases() -> list:
+    cases: list = []
+    specs = data_registry.permission.pages()
+    leaf_counts: dict[str, int] = {}
+    for spec in specs:
+        leaf = spec.menu_path[-1] if spec.menu_path else ""
+        leaf_counts[leaf] = leaf_counts.get(leaf, 0) + 1
+    for spec in specs:
+        leaf = spec.menu_path[-1] if spec.menu_path else ""
+        prefix = leaf
+        if leaf_counts.get(leaf, 0) > 1 and len(spec.menu_path) > 1:
+            prefix = f"{spec.menu_path[-2]} > {leaf}"
         for action in spec.actions:
             normalized = _normalize_action(action)
-            cases.append((spec, normalized))
+            case_id = f"{prefix}::{normalized}"
+            cases.append(pytest.param(spec, normalized, id=case_id))
     return cases
 
 
@@ -47,7 +53,7 @@ class TestSmokeCrud(BaseTest):
     """
     LOGIN_REQUIRED = False
 
-    @pytest.mark.parametrize("spec, action", _expand_cases(), ids=lambda c: f"{_ids(c[0])}::{c[1]}")
+    @pytest.mark.parametrize("spec, action", _expand_cases())
     def test_smoke_page(self, spec: PageSpec, action: str, report_ctx):
         display_name = " > ".join(spec.menu_path)
         report_ctx.set_display_name(display_name)
@@ -71,9 +77,9 @@ class TestSmokeCrud(BaseTest):
         out_dir = settings.RESULTS_DIR / "smoke"
         out_dir.mkdir(parents=True, exist_ok=True)
         safe_name = sanitize_filename(spec.full_menu or spec.menu_path[-1])
-        file = out_dir / f"{safe_name}_smoke.json"
+        file = out_dir / f"{safe_name}_{action.lower()}_smoke_action.json"
         write_json(file, result.__dict__)
-        report_ctx.add_artifact(file, name="smoke_result", kind="json", stage="DONE")
+        report_ctx.add_artifact(file, name="smoke_action", kind="json", stage="DONE")
 
         # 规则：硬错误直接 fail；soft-fail 只记录不 fail
         if result.errors:

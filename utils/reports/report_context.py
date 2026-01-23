@@ -26,6 +26,7 @@ from utils.paths import sanitize_filename
 
 REASON_CODES = {
     "NONE",
+    "CAPABILITY_MISSING",
     "PERMISSION_MISMATCH",
     "WAIT_TIMEOUT",
     "NAVIGATE_FAIL",
@@ -101,6 +102,8 @@ def _normalize_reason_code(code: str) -> str:
     if code in REASON_CODES:
         return code
     normalized = code.upper()
+    if "CAPABILITY" in normalized:
+        return "CAPABILITY_MISSING"
     if "PERMISSION" in normalized:
         return "PERMISSION_MISMATCH"
     if "WAIT_TIMEOUT" in normalized:
@@ -663,7 +666,7 @@ class ReportContext:
             ),
             self._details_block(
                 "Steps Timeline",
-                self._render_steps_timeline(),
+                self._render_stage_records(),
                 open_by_default=failed,
             ),
             self._details_block(
@@ -917,6 +920,29 @@ class ReportContext:
                     )
             parts.append("</table>")
         return "".join(parts) if parts else "<div>-</div>"
+
+    def _render_stage_records(self) -> str:
+        if not self.stage_records:
+            return "<div>-</div>"
+        parts = []
+        parts.append("<table>")
+        parts.append(
+            "<tr><th>Stage</th><th>Status</th><th>Summary</th><th>Evidence</th><th>Error</th></tr>"
+        )
+        for record in self.stage_records:
+            evidence = record.get("evidence", {})
+            error = record.get("error", {})
+            parts.append(
+                "<tr>"
+                f"<td>{html.escape(record.get('stage', ''))}</td>"
+                f"<td>{html.escape(record.get('status', ''))}</td>"
+                f"<td>{html.escape(record.get('summary', ''))}</td>"
+                f"<td>{html.escape(_format_json(evidence))}</td>"
+                f"<td>{html.escape(_format_json(error)) if error else ''}</td>"
+                "</tr>"
+            )
+        parts.append("</table>")
+        return "".join(parts)
 
     def _render_raw_attachments(self) -> str:
         essentials = {"context.json", "smoke_result.json", "trace.zip", "video.webm"}

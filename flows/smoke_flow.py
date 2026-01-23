@@ -8,6 +8,7 @@ from playwright.sync_api import Locator
 
 from utils.data.permission import PageSpec
 from utils.logger import get_logger
+from utils.helpers import write_json
 from utils.ui.form_utils import ControlType
 
 logger = get_logger("SmokeFlow")
@@ -276,490 +277,409 @@ class SmokeFlow:
         except Exception:
             pass
 
-    def run_page(self, spec: PageSpec, soft_fail: bool = True) -> SmokePageResult:
-        return self.run_action(spec, action="ALL", soft_fail=soft_fail)
-
-    def run_action(self, spec: PageSpec, action: str, soft_fail: bool = True) -> SmokePageResult:
-        executed: List[str] = []
-        soft_fails: List[str] = []
-        errors: List[str] = []
-        generated_data: Dict[str, Any] = {}
-        fields: Dict[str, List[str]] = {"form": [], "table": [], "query": []}
-        capabilities: Dict[str, bool] = {}
-        query_check: Dict[str, Any] = {}
-        report_ctx = getattr(self.t, "report_ctx", None)
-        stage_records: List[Dict[str, Any]] = []
-
+    def _prepare(self, spec: PageSpec, action: str, soft_fail: bool) -> Dict[str, Any]:
+        action_value = action.upper() if action else "QUERY"
         page_name = " > ".join(spec.menu_path)
-        normalized_action = action.upper() if action else "ALL"
-        declared_actions = [normalized_action] if normalized_action != "ALL" else spec.actions
+        ctx: Dict[str, Any] = {
+            "spec": spec,
+            "action": action_value,
+            "page_name": page_name,
+            "capabilities": {},
+            "generated_data": {},
+            "fields": {"form": [], "table": [], "query": []},
+            "stage_records": [],
+            "errors": [],
+            "soft_fails": [],
+            "query_check": {},
+            "executed": [],
+            "result_summary": {},
+            "aborted": False,
+            "report_ctx": getattr(self.t, "report_ctx", None),
+            "created_criteria": None,
+        }
 
-        # 1) 导航
         ok = self.t.navigate_to(spec.menu_path, query_path=spec.query_path)
         if not ok:
-            errors.append("导航失败")
+            ctx["errors"].append("导航失败")
             self._record_stage(
-                stage_records,
+                ctx["stage_records"],
                 "NAVIGATE",
                 "FAILED",
                 "navigation failed",
                 error={"reason_code": "NAVIGATE_FAIL", "message": "导航失败"},
             )
-            if report_ctx:
-                report_ctx.stage_records = list(stage_records)
-            return SmokePageResult(
-                page=page_name,
-                menu_path=list(spec.menu_path),
-                query_path=spec.query_path,
-                declared_actions=declared_actions,
-                display_name=page_name,
-                capabilities=capabilities,
-                generated_data=generated_data,
-                fields=fields,
-                executed=executed,
-                soft_fails=soft_fails,
-                errors=errors,
-                query_check=query_check,
-                stage_records=stage_records,
-                result_summary={},
-            )
-        self._record_stage(stage_records, "NAVIGATE", "PASSED", "navigation ok")
-
+            ctx["aborted"] = True
+            return ctx
+        self._record_stage(ctx["stage_records"], "NAVIGATE", "PASSED", "navigation ok")
         self._ensure_page_ready()
 
-        # 页面后端报错（若存在直接记为 error，避免后续 CRUD 误判）
         err = self._page_backend_error()
         if err:
-            errors.append(f"页面后端错误提示: {err}")
+            ctx["errors"].append(f"页面后端错误提示: {err}")
             self._record_stage(
-                stage_records,
+                ctx["stage_records"],
                 "VERIFY",
                 "FAILED",
                 "backend error toast",
                 error={"reason_code": "BACKEND_ERROR_TOAST", "message": err},
             )
-            if report_ctx:
-                report_ctx.stage_records = list(stage_records)
-            return SmokePageResult(
-                page=page_name,
-                menu_path=list(spec.menu_path),
-                query_path=spec.query_path,
-                declared_actions=declared_actions,
-                display_name=page_name,
-                capabilities=capabilities,
-                generated_data=generated_data,
-                fields=fields,
-                executed=executed,
-                soft_fails=soft_fails,
-                errors=errors,
-                query_check=query_check,
-                stage_records=stage_records,
-                result_summary={},
-            )
+            ctx["aborted"] = True
+            return ctx
 
-        # 2) 探测（capabilities 一律用 dict）
-        capabilities = {
+        ctx["capabilities"] = {
             "query": self.t.finder.exists("查询", by="text"),
             "reset": self.t.finder.exists("重置", by="text"),
             "create": self.t.finder.exists("新增", by="text"),
             "delete_batch": self.t.finder.exists("批量删除", by="text"),
             "delete": self.t.finder.exists("删除", by="text"),
-            # update/delete_row 这里不盲猜 True，避免误报：靠实际动作点击来验证
             "update": True,
             "delete_row": True,
         }
-        self._record_stage(stage_records, "PROBE", "PASSED", "capabilities probed")
+        self._record_stage(ctx["stage_records"], "PROBE", "PASSED", "capabilities probed")
 
-        # 3) 查询字段抽取（声明有“查询”动作才做）
-        should_query = normalized_action in {"ALL", "QUERY", "CREATE", "UPDATE", "DELETE"}
-        if should_query:
-            # 统一初始化，保证后续不管走哪条分支都有结果可落地
-            query_check = {
-                "query_fields": [],
-                "sample_fill": {},
-                "passed": False,
-                "error": "",
-            }
+        ctx["query_check"] = {
+            "query_fields": [],
+            "sample_fill": {},
+            "passed": False,
+            "error": "",
+        }
+        if not ctx["capabilities"].get("query"):
+            msg = "声明有查询权限，但 UI 未探测到“查询”按钮"
+            ctx["soft_fails"].append(msg) if soft_fail else ctx["errors"].append(msg)
+            self._record_stage(
+                ctx["stage_records"],
+                "QUERY_META",
+                "SKIPPED",
+                msg,
+                error={"reason_code": "CAPABILITY_MISSING", "message": msg},
+            )
+            return ctx
 
-            # 1) 能力探测：声明有查询但 UI 探测不到
-            if not capabilities.get("query"):
-                msg = "声明有查询权限，但 UI 未探测到“查询”按钮"
-                query_check["error"] = msg
-                (soft_fails if soft_fail else errors).append(msg)
-                if report_ctx:
-                    report_ctx.add_step("query.assert", {"result": "skip", "error": msg})
-                self._record_stage(
-                    stage_records,
-                    "QUERY_META",
-                    "SKIPPED",
-                    msg,
-                    error={"reason_code": "PERMISSION_MISMATCH", "message": msg},
-                )
+        try:
+            titles = self.t.query_panel.get_query_titles()
+            ctx["query_check"]["query_fields"] = titles
+            ctx["fields"]["query"].extend([t["label"] for t in titles])
+            ctx["executed"].append("QUERY")
+            self._record_stage(
+                ctx["stage_records"],
+                "QUERY_META",
+                "PASSED",
+                f"query fields={len(titles)}",
+            )
+        except Exception as exc:
+            msg = f"查询字段抽取失败: {exc}"
+            ctx["soft_fails"].append(msg)
+            self._record_stage(
+                ctx["stage_records"],
+                "QUERY_META",
+                "FAILED",
+                msg,
+                error={"reason_code": "QUERY_CONSISTENCY_FAILED", "message": msg},
+            )
+        return ctx
 
-            else:
-                # 2) 抽取查询字段元信息
-                try:
-                    titles = self.t.query_panel.get_query_titles()
-                    query_check["query_fields"] = titles
+    def _dispatch(self, action: str):
+        handlers = {
+            "QUERY": self._do_query,
+            "CREATE": self._do_create,
+            "UPDATE": self._do_update,
+            "DELETE": self._do_delete,
+            "IMPORT": self._do_skip,
+            "EXPORT": self._do_skip,
+            "ALL": self._do_skip,
+        }
+        return handlers.get(action, self._do_skip)
 
-                    # fields["query"] 只存 label 字符串（SmokePageResult.fields 的类型约束就是 List[str]）
-                    fields["query"].extend([t["label"] for t in titles])
-
-                    executed.append("QUERY")
-                    if report_ctx:
-                        report_ctx.add_step("获取到的查询框字段及类型", {"fields": titles})
-                    self._record_stage(
-                        stage_records,
-                        "QUERY_META",
-                        "PASSED",
-                        f"query fields={len(titles)}",
-                    )
-
-                except Exception as e:
-                    msg = f"查询字段抽取失败: {e}"
-                    query_check["error"] = msg
-                    soft_fails.append(msg)
-                    if report_ctx:
-                        report_ctx.add_step("query.meta", {"result": "fail", "error": msg})
-                    self._record_stage(
-                        stage_records,
-                        "QUERY_META",
-                        "FAILED",
-                        msg,
-                        error={"reason_code": "QUERY_CONSISTENCY_FAILED", "message": msg},
-                    )
-
-                # 3) 如果有字段，执行抽样回填 + 查询校验
-                if query_check["query_fields"]:
-                    try:
-                        labels = [t["label"] for t in query_check["query_fields"]]
-                        records = self.t.query_panel.fill_and_assert(
-                            labels,
-                            table=self.t.table_utils,
-                            timeout_ms=30000,
-                        )
-                        query_check["records"] = records
-                        query_check["passed"] = any(r.get("passed") for r in records)
-                        failed_records = [
-                            r for r in records if r.get("error") or not r.get("passed", False)
-                        ]
-                        if failed_records:
-                            soft_fails.append(f"查询字段校验失败数: {len(failed_records)}")
-                        status = "PASSED" if query_check.get("passed") else "FAILED"
-                        self._record_stage(
-                            stage_records,
-                            "QUERY_ASSERT",
-                            status,
-                            f"query check passed={query_check.get('passed')}",
-                            error=None if status == "PASSED" else {
-                                "reason_code": "QUERY_CONSISTENCY_FAILED",
-                                "message": "查询字段校验失败",
-                            },
-                        )
-
-                    except Exception as e:
-                        msg = f"查询失败: {e}"
-                        query_check["error"] = msg
-                        soft_fails.append(msg)
-                        if report_ctx:
-                            report_ctx.add_step("query.assert", {"result": "fail", "error": msg})
-                        self._record_stage(
-                            stage_records,
-                            "QUERY_ASSERT",
-                            "FAILED",
-                            msg,
-                            error={"reason_code": "QUERY_CONSISTENCY_FAILED", "message": msg},
-                        )
-
-                    finally:
-                        # 3.3 清理：尽量重置，避免污染后续动作
-                        try:
-                            if self.t.finder.exists("重置", by="text", root=self.t.query_panel.root()):
-                                self.t.query_panel.reset("重置")
-                                self.t.waiter.refresh_complete(timeout_ms=20000)
-                        except Exception:
-                            pass
-
-                else:
-                    # 4) 字段为空，但没有错误信息时给出明确原因
-                    if not query_check["error"]:
-                        msg = "查询字段为空，无法执行查询"
-                        query_check["error"] = msg
-                        if msg not in soft_fails:
-                            soft_fails.append(msg)
-                        if report_ctx:
-                            report_ctx.add_step("query.assert", {"result": "skip", "error": msg})
-                        self._record_stage(
-                            stage_records,
-                            "QUERY_ASSERT",
-                            "SKIPPED",
-                            msg,
-                            error={"reason_code": "QUERY_CONSISTENCY_FAILED", "message": msg},
-                        )
-        else:
-            self._record_stage(stage_records, "QUERY_META", "SKIPPED", "query not declared")
-            self._record_stage(stage_records, "QUERY_ASSERT", "SKIPPED", "query not declared")
-
-        # 4) 新增
-        created_criteria: Optional[Dict[str, str]] = None
-        created_row_index: Optional[int] = None
-
-        if normalized_action in {"ALL", "CREATE"}:
-            if not capabilities["create"]:
-                msg = "声明有新增权限，但 UI 未探测到“新增”按钮"
-                (soft_fails if soft_fail else errors).append(msg)
-                self._record_stage(
-                    stage_records,
-                    "CREATE",
-                    "SKIPPED",
-                    msg,
-                    error={"reason_code": "PERMISSION_MISMATCH", "message": msg},
-                )
-            else:
-                try:
-                    criteria, filled, created_row_index = self._create_row()
-                    created_criteria = criteria
-                    generated_data.update(filled)
-                    fields["form"].extend([k for k in filled.keys() if k])
-
-                    executed.append("CREATE")
-                    if report_ctx:
-                        report_ctx.add_step(
-                            "smoke.create",
-                            {"result": "pass", "criteria": criteria, "filled": filled},
-                        )
-                    self._record_stage(
-                        stage_records,
-                        "CREATE",
-                        "PASSED",
-                        "create ok",
-                        data={"criteria": criteria},
-                    )
-                except Exception as e:
-                    errors.append(f"新增失败: {e}")
-                    if report_ctx:
-                        report_ctx.add_step("smoke.create", {"result": "fail", "error": str(e)})
-                    self._record_stage(
-                        stage_records,
-                        "CREATE",
-                        "FAILED",
-                        f"create failed: {e}",
-                        error={"reason_code": "UNEXPECTED_EXCEPTION", "message": str(e)},
-                    )
-        else:
-            self._record_stage(stage_records, "CREATE", "SKIPPED", "create not declared")
-
-        if normalized_action in {"UPDATE"}:
-            if not capabilities.get("update", True):
-                msg = "声明有编辑权限，但 UI 未探测到编辑入口"
-                (soft_fails if soft_fail else errors).append(msg)
-                self._record_stage(
-                    stage_records,
-                    "UPDATE",
-                    "SKIPPED",
-                    msg,
-                    error={"reason_code": "PERMISSION_MISMATCH", "message": msg},
-                )
-            else:
-                try:
-                    if created_row_index is None or created_criteria is None:
-                        created_criteria, filled, created_row_index = self._create_row()
-                        generated_data.update(filled)
-                        fields["form"].extend([k for k in filled.keys() if k])
-                    self._click_row_action(created_row_index, "编辑")
-                    filled2 = self._open_dialog_and_fill()
-                    dialog = self.t.dialog_utils.current_root()
-                    if dialog:
-                        filled2 = self._ensure_edit_change(dialog, filled2)
-                    generated_data.update({f"edit_{k}": v for k, v in filled2.items()})
-                    fields["form"].extend([k for k in filled2.keys() if k])
-                    ok3, msg3 = self.t.submit_dialog(title="编辑", wait_refresh=True)
-                    assert ok3, msg3
-                    try:
-                        self.t.waiter.refresh_complete(timeout_ms=20000)
-                    except Exception:
-                        pass
-                    self._ensure_page_ready()
-                    if created_criteria:
-                        self._assert_row_exists(created_criteria)
-                    executed.append("UPDATE")
-                    self._record_stage(stage_records, "UPDATE", "PASSED", "update ok")
-                except Exception as e:
-                    errors.append(f"编辑失败: {e}")
-                    self._record_stage(
-                        stage_records,
-                        "UPDATE",
-                        "FAILED",
-                        f"update failed: {e}",
-                        error={"reason_code": "UNEXPECTED_EXCEPTION", "message": str(e)},
-                    )
-        elif normalized_action == "ALL" and spec.has_action("编辑"):
-            self._record_stage(stage_records, "UPDATE", "SKIPPED", "update not executed")
-
-        if normalized_action in {"DELETE"}:
-            if not capabilities.get("delete_batch", False):
-                msg = "声明有删除权限，但 UI 未探测到“批量删除”按钮"
-                (soft_fails if soft_fail else errors).append(msg)
-                self._record_stage(
-                    stage_records,
-                    "DELETE",
-                    "SKIPPED",
-                    msg,
-                    error={"reason_code": "PERMISSION_MISMATCH", "message": msg},
-                )
-            else:
-                try:
-                    if created_criteria is None:
-                        created_criteria, filled, created_row_index = self._create_row()
-                        generated_data.update(filled)
-                        fields["form"].extend([k for k in filled.keys() if k])
-                    row_index = self.t.table_utils.find_row(created_criteria)
-                    assert row_index is not None, "删除前未找到行"
-                    self.t.table_utils.click_row(row_index)
-                    self.t.finder.button("批量删除").click()
-                    try:
-                        self.t.dialog_utils.confirm()
-                    except Exception:
-                        pass
-                    try:
-                        self.t.waiter.refresh_complete(timeout_ms=20000)
-                    except Exception:
-                        pass
-                    self._ensure_page_ready()
-                    idx2 = self.t.table_utils.find_row(created_criteria)
-                    assert idx2 is None, f"删除后仍能找到行: {created_criteria}"
-                    executed.append("DELETE")
-                    self._record_stage(stage_records, "DELETE", "PASSED", "delete ok")
-                except Exception as e:
-                    errors.append(f"删除失败: {e}")
-                    self._record_stage(
-                        stage_records,
-                        "DELETE",
-                        "FAILED",
-                        f"delete failed: {e}",
-                        error={"reason_code": "UNEXPECTED_EXCEPTION", "message": str(e)},
-                    )
-        elif normalized_action == "ALL" and (spec.has_action("删除") or spec.has_action("批量删除")):
-            self._record_stage(stage_records, "DELETE", "SKIPPED", "delete not executed")
+    def _do_skip(self, ctx: Dict[str, Any]) -> None:
+        msg = "action not supported"
         self._record_stage(
-            stage_records,
+            ctx["stage_records"],
             "DONE",
-            "FAILED" if errors else "PASSED",
-            "finished",
+            "SKIPPED",
+            msg,
+            error={"reason_code": "CAPABILITY_MISSING", "message": msg},
         )
 
-        # # 5) 编辑（仅在新增成功且声明有编辑时做）
-        # if spec.has_action("编辑") and created_row_index is not None:
-        #     try:
-        #         self._click_row_action(created_row_index, "编辑")
-        #         filled2 = self._open_dialog_and_fill()
-        #         dialog = self.t.dialog_utils.current_root()
-        #         if dialog:
-        #             filled2 = self._ensure_edit_change(dialog, filled2)
-        #
-        #         generated_data.update({f"edit_{k}": v for k, v in filled2.items()})
-        #         fields["form"].extend([k for k in filled2.keys() if k])
-        #
-        #         ok3, msg3 = self.t.submit_dialog(title="编辑", wait_refresh=True)
-        #         assert ok3, msg3
-        #
-        #         try:
-        #             self.t.waiter.refresh_complete(timeout_ms=20000)
-        #         except Exception:
-        #             pass
-        #         self._ensure_page_ready()
-        #
-        #         # 强断言：至少仍能定位到该行（不丢失）
-        #         if created_criteria:
-        #             self._assert_row_exists(created_criteria)
-        #
-        #         executed.append("update")
-        #     except Exception as e:
-        #         errors.append(f"编辑失败: {e}")
-        #
-        # # 6) 删除（批量删除优先；仅在新增成功且声明删除时做）
-        # if spec.has_action("删除", "批量删除") and created_row_index is not None and created_criteria:
-        #     if not capabilities["delete_batch"]:
-        #         msg = "声明有删除权限，但 UI 未探测到“批量删除”按钮"
-        #         (soft_fails if soft_fail else errors).append(msg)
-        #     else:
-        #         try:
-        #             row_index = self.t.table_utils.find_row(created_criteria)
-        #             assert row_index is not None, "删除前未找到行"
-        #             self.t.table_utils.click_row(row_index)
-        #
-        #             # 直接用 finder.button（不再依赖 BaseTest._find_button 这类不存在的方法）
-        #             self.t.finder.button("批量删除").click()
-        #
-        #             # 二次确认（如果有）
-        #             try:
-        #                 self.t.dialog_utils.confirm()
-        #             except Exception:
-        #                 pass
-        #
-        #             try:
-        #                 self.t.waiter.refresh_complete(timeout_ms=20000)
-        #             except Exception:
-        #                 pass
-        #             self._ensure_page_ready()
-        #
-        #             idx2 = self.t.table_utils.find_row(created_criteria)
-        #             assert idx2 is None, f"删除后仍能找到行: {created_criteria}"
-        #
-        #             executed.append("delete")
-        #         except Exception as e:
-        #             errors.append(f"删除失败: {e}")
-
-        result_summary: Dict[str, Any] = {}
-        if report_ctx:
-            error_message = errors[-1] if errors else ""
-            reason_code = self._reason_from_message(error_message) if errors else "NONE"
-            status = "FAILED" if errors else ("SOFT_FAIL" if soft_fails else "PASSED")
-            last_stage = next(
-                (rec.get("stage") for rec in reversed(stage_records) if rec.get("status") == "FAILED"),
-                "DONE",
+    def _do_query(self, ctx: Dict[str, Any]) -> None:
+        if not ctx["capabilities"].get("query"):
+            msg = "声明有查询权限，但 UI 未探测到“查询”按钮"
+            ctx["soft_fails"].append(msg)
+            self._record_stage(
+                ctx["stage_records"],
+                "QUERY_ASSERT",
+                "SKIPPED",
+                msg,
+                error={"reason_code": "CAPABILITY_MISSING", "message": msg},
             )
-            checks = {
-                "crud": report_ctx._crud_metrics(),
-                "query_check": report_ctx._normalize_checks({"query_check": query_check}).get("query_check", {}),
-            }
-            repro = {
-                "query_path": spec.query_path or "",
-                "url": getattr(self.t.page, "url", ""),
-                "criteria": created_criteria or {},
-                "primary_keys": self._primary_keys(generated_data),
-            }
-            report_ctx.stage_records = list(stage_records)
+            return
+        if ctx["query_check"].get("query_fields"):
+            try:
+                labels = [t["label"] for t in ctx["query_check"]["query_fields"]]
+                records = self.t.query_panel.fill_and_assert(
+                    labels,
+                    table=self.t.table_utils,
+                    timeout_ms=30000,
+                )
+                ctx["query_check"]["records"] = records
+                ctx["query_check"]["passed"] = any(r.get("passed") for r in records)
+                failed_fields = [
+                    r.get("field") or r.get("label")
+                    for r in records
+                    if r.get("error") or not r.get("passed", False)
+                ]
+                failed_fields = [f for f in failed_fields if f]
+                if failed_fields:
+                    ctx["errors"].append("查询字段一致性失败")
+                self._record_stage(
+                    ctx["stage_records"],
+                    "QUERY_ASSERT",
+                    "PASSED" if not failed_fields else "FAILED",
+                    f"query check failed={len(failed_fields)}",
+                    error=None if not failed_fields else {
+                        "reason_code": "QUERY_CONSISTENCY_FAILED",
+                        "message": "查询字段一致性失败",
+                    },
+                )
+            except Exception as exc:
+                msg = f"查询失败: {exc}"
+                ctx["errors"].append(msg)
+                self._record_stage(
+                    ctx["stage_records"],
+                    "QUERY_ASSERT",
+                    "FAILED",
+                    msg,
+                    error={"reason_code": "QUERY_CONSISTENCY_FAILED", "message": msg},
+                )
+        else:
+            msg = "查询字段为空，无法执行查询"
+            ctx["soft_fails"].append(msg)
+            self._record_stage(
+                ctx["stage_records"],
+                "QUERY_ASSERT",
+                "SKIPPED",
+                msg,
+                error={"reason_code": "QUERY_CONSISTENCY_FAILED", "message": msg},
+            )
+
+    def _do_create(self, ctx: Dict[str, Any]) -> None:
+        if not ctx["capabilities"].get("create"):
+            msg = "声明有新增权限，但 UI 未探测到“新增”按钮"
+            ctx["soft_fails"].append(msg)
+            self._record_stage(
+                ctx["stage_records"],
+                "CREATE",
+                "SKIPPED",
+                msg,
+                error={"reason_code": "CAPABILITY_MISSING", "message": msg},
+            )
+            return
+        try:
+            criteria, filled, _ = self._create_row()
+            ctx["generated_data"].update(filled)
+            ctx["fields"]["form"].extend([k for k in filled.keys() if k])
+            ctx["executed"].append("CREATE")
+            ctx["created_criteria"] = criteria
+            self._record_stage(ctx["stage_records"], "CREATE", "PASSED", "create ok")
+            if ctx["capabilities"].get("delete_batch"):
+                self._delete_by_criteria(criteria)
+                self._record_stage(ctx["stage_records"], "CLEANUP", "PASSED", "cleanup ok")
+            else:
+                self._record_stage(
+                    ctx["stage_records"],
+                    "CLEANUP",
+                    "SKIPPED",
+                    "cleanup skipped",
+                    error={"reason_code": "CAPABILITY_MISSING", "message": "cleanup skipped"},
+                )
+        except Exception as exc:
+            msg = f"新增失败: {exc}"
+            ctx["errors"].append(msg)
+            self._record_stage(
+                ctx["stage_records"],
+                "CREATE",
+                "FAILED",
+                msg,
+                error={"reason_code": "UNEXPECTED_EXCEPTION", "message": msg},
+            )
+
+    def _do_update(self, ctx: Dict[str, Any]) -> None:
+        if not ctx["capabilities"].get("update", True):
+            msg = "声明有编辑权限，但 UI 未探测到编辑入口"
+            ctx["soft_fails"].append(msg)
+            self._record_stage(
+                ctx["stage_records"],
+                "UPDATE",
+                "SKIPPED",
+                msg,
+                error={"reason_code": "CAPABILITY_MISSING", "message": msg},
+            )
+            return
+        try:
+            criteria, filled, row_index = self._create_row()
+            ctx["generated_data"].update(filled)
+            ctx["fields"]["form"].extend([k for k in filled.keys() if k])
+            self._click_row_action(row_index, "编辑")
+            filled2 = self._open_dialog_and_fill()
+            dialog = self.t.dialog_utils.current_root()
+            if dialog:
+                filled2 = self._ensure_edit_change(dialog, filled2)
+            ctx["generated_data"].update({f"edit_{k}": v for k, v in filled2.items()})
+            ctx["fields"]["form"].extend([k for k in filled2.keys() if k])
+            ok3, msg3 = self.t.submit_dialog(title="编辑", wait_refresh=True)
+            assert ok3, msg3
+            try:
+                self.t.waiter.refresh_complete(timeout_ms=20000)
+            except Exception:
+                pass
+            self._ensure_page_ready()
+            self._assert_row_exists(criteria)
+            ctx["executed"].append("UPDATE")
+            self._record_stage(ctx["stage_records"], "UPDATE", "PASSED", "update ok")
+            if ctx["capabilities"].get("delete_batch"):
+                self._delete_by_criteria(criteria)
+                self._record_stage(ctx["stage_records"], "CLEANUP", "PASSED", "cleanup ok")
+        except Exception as exc:
+            msg = f"编辑失败: {exc}"
+            ctx["errors"].append(msg)
+            self._record_stage(
+                ctx["stage_records"],
+                "UPDATE",
+                "FAILED",
+                msg,
+                error={"reason_code": "UNEXPECTED_EXCEPTION", "message": msg},
+            )
+
+    def _do_delete(self, ctx: Dict[str, Any]) -> None:
+        if not ctx["capabilities"].get("delete_batch"):
+            msg = "声明有删除权限，但 UI 未探测到“批量删除”按钮"
+            ctx["soft_fails"].append(msg)
+            self._record_stage(
+                ctx["stage_records"],
+                "DELETE",
+                "SKIPPED",
+                msg,
+                error={"reason_code": "CAPABILITY_MISSING", "message": msg},
+            )
+            return
+        try:
+            criteria, filled, _ = self._create_row()
+            ctx["generated_data"].update(filled)
+            ctx["fields"]["form"].extend([k for k in filled.keys() if k])
+            self._delete_by_criteria(criteria)
+            ctx["executed"].append("DELETE")
+            self._record_stage(ctx["stage_records"], "DELETE", "PASSED", "delete ok")
+        except Exception as exc:
+            msg = f"删除失败: {exc}"
+            ctx["errors"].append(msg)
+            self._record_stage(
+                ctx["stage_records"],
+                "DELETE",
+                "FAILED",
+                msg,
+                error={"reason_code": "UNEXPECTED_EXCEPTION", "message": msg},
+            )
+
+    def _delete_by_criteria(self, criteria: Dict[str, str]) -> None:
+        row_index = self.t.table_utils.find_row(criteria)
+        assert row_index is not None, "删除前未找到行"
+        self.t.table_utils.click_row(row_index)
+        self.t.finder.button("批量删除").click()
+        try:
+            self.t.dialog_utils.confirm()
+        except Exception:
+            pass
+        try:
+            self.t.waiter.refresh_complete(timeout_ms=20000)
+        except Exception:
+            pass
+        self._ensure_page_ready()
+        idx2 = self.t.table_utils.find_row(criteria)
+        assert idx2 is None, f"删除后仍能找到行: {criteria}"
+
+    def _finalize(self, ctx: Dict[str, Any]) -> SmokePageResult:
+        spec = ctx["spec"]
+        report_ctx = ctx["report_ctx"]
+        status = "PASSED"
+        reason_code = "NONE"
+        message = "OK"
+        if ctx["errors"]:
+            status = "FAILED"
+            message = str(ctx["errors"][-1])[:120]
+            reason_code = self._reason_from_message(message)
+        elif ctx["soft_fails"]:
+            status = "SOFT_FAIL"
+            message = str(ctx["soft_fails"][-1])[:120]
+            reason_code = self._reason_from_message(message)
+        elif any(rec.get("status") == "SKIPPED" for rec in ctx["stage_records"]):
+            status = "SKIPPED"
+            reason_code = "CAPABILITY_MISSING"
+            message = "action skipped"
+
+        last_stage = next(
+            (rec.get("stage") for rec in reversed(ctx["stage_records"]) if rec.get("status") == "FAILED"),
+            "DONE",
+        )
+        checks = {
+            "crud": {ctx["action"]: status},
+            "query_check": report_ctx._normalize_checks({"query_check": ctx["query_check"]}).get("query_check", {}),
+        } if report_ctx else {}
+        repro = {
+            "query_path": spec.query_path or "",
+            "url": getattr(self.t.page, "url", ""),
+            "criteria": ctx.get("created_criteria") or {},
+            "primary_keys": self._primary_keys(ctx["generated_data"]),
+        }
+        result_summary = {
+            "status": status,
+            "stage": last_stage,
+            "reason_code": reason_code,
+            "message": message,
+            "checks": checks,
+            "repro": repro,
+        }
+        if report_ctx:
+            report_ctx.stage_records = list(ctx["stage_records"])
             report_ctx.set_result(
                 status=status,
                 stage=last_stage,
                 reason_code=reason_code,
-                message=str(error_message)[:120] if error_message else "OK",
+                message=message,
                 checks=checks,
                 repro=repro,
             )
-            result_summary = {
-                "status": status,
-                "stage": last_stage,
-                "reason_code": reason_code,
-                "message": str(error_message)[:120] if error_message else "OK",
-                "checks": checks,
-                "repro": repro,
-            }
+            report_ctx.set_checks(checks)
+            report_ctx.set_repro(repro)
+            try:
+                report_ctx.ensure_artifacts_dir()
+                path = report_ctx.artifacts_dir / "smoke_action.json"
+                write_json(path, result_summary)
+                report_ctx.add_artifact(path, name="smoke_action", kind="json", stage="DONE")
+            except Exception:
+                pass
 
         return SmokePageResult(
-            page=page_name,
+            page=ctx["page_name"],
             menu_path=list(spec.menu_path),
             query_path=spec.query_path,
-            declared_actions=declared_actions,
-            display_name=page_name,
-            capabilities=capabilities,
-            generated_data=generated_data,
-            fields=fields,
-            executed=executed,
-            soft_fails=soft_fails,
-            errors=errors,
-            query_check=query_check,
-            stage_records=stage_records,
+            declared_actions=[ctx["action"]],
+            display_name=ctx["page_name"],
+            capabilities=ctx["capabilities"],
+            generated_data=ctx["generated_data"],
+            fields=ctx["fields"],
+            executed=ctx["executed"],
+            soft_fails=ctx["soft_fails"],
+            errors=ctx["errors"],
+            query_check=ctx["query_check"],
+            stage_records=ctx["stage_records"],
             result_summary=result_summary,
         )
+
+    def run_page(self, spec: PageSpec, soft_fail: bool = True) -> SmokePageResult:
+        return self.run_action(spec, action="ALL", soft_fail=soft_fail)
+
+    def run_action(self, spec: PageSpec, action: str, soft_fail: bool = True) -> SmokePageResult:
+        ctx = self._prepare(spec, action, soft_fail)
+        handler = self._dispatch(ctx["action"])
+        if not ctx["aborted"]:
+            handler(ctx)
+        return self._finalize(ctx)
