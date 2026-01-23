@@ -452,6 +452,8 @@ class BaseTest:
             file_path = report_dir / filename
             write_json(file_path, result)
             logger.info(f"测试结果已保存: {file_path}")
+            if self.report_ctx:
+                self.report_ctx.add_artifact(file_path, name=filename)
         except Exception as exc:
             self._report_error("crud.result.save.failed", exc, {"filename": filename})
 
