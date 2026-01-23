@@ -42,6 +42,9 @@ class TestSmokeCrud(BaseTest):
         report_ctx.set_capabilities(result.capabilities)
         report_ctx.add_data(result.generated_data)
         report_ctx.add_fields("form", result.fields.get("form", []))
+        report_ctx.set_checks({"query_check": result.query_check})
+        for action in result.executed:
+            report_ctx.add_executed_action(action)
 
         # 落盘（便于排查）
         out_dir = settings.RESULTS_DIR / "smoke"
@@ -49,6 +52,7 @@ class TestSmokeCrud(BaseTest):
         safe_name = sanitize_filename(spec.full_menu or spec.menu_path[-1])
         file = out_dir / f"{safe_name}_smoke.json"
         write_json(file, result.__dict__)
+        report_ctx.add_artifact(file, name="smoke_result")
 
         # 规则：硬错误直接 fail；soft-fail 只记录不 fail
         if result.errors:

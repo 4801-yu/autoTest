@@ -251,6 +251,7 @@ def pytest_runtest_makereport(item, call):
 
     # ctx 落地与 pytest-html user_properties 注入（必须 try，避免 hook 影响主流程）
     try:
+        ctx.apply_pytest_report(rep)
         ctx.finalize()
         ctx.write_context()
     except Exception as exc:
