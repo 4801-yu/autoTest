@@ -42,6 +42,7 @@ class TestSmokeCrud(BaseTest):
         report_ctx.set_capabilities(result.capabilities)
         report_ctx.add_data(result.generated_data)
         report_ctx.add_fields("form", result.fields.get("form", []))
+        report_ctx.add_fields("query", result.fields.get("query", []))
         report_ctx.set_checks({"query_check": result.query_check})
         for action in result.executed:
             report_ctx.add_executed_action(action)
@@ -56,6 +57,13 @@ class TestSmokeCrud(BaseTest):
 
         # 规则：硬错误直接 fail；soft-fail 只记录不 fail
         if result.errors:
+            message = str(result.errors[-1])[:120]
+            report_ctx.set_result(
+                status="FAILED",
+                stage=report_ctx._last_stage(),
+                reason_code="UNEXPECTED_EXCEPTION",
+                message=message,
+            )
             for err in result.errors:
                 report_ctx.add_error(err)
             pytest.fail(f"{result.page} 执行失败: {result.errors} | soft={result.soft_fails}")

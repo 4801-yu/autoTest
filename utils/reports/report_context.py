@@ -20,7 +20,7 @@ import json
 import mimetypes
 
 from config.settings import settings
-from utils.helpers import UIAutomationError, write_json
+from utils.helpers import UIAutomationError, decode_escaped_unicode, write_json
 from utils.paths import sanitize_filename
 
 
@@ -126,6 +126,8 @@ def _infer_stage(name: str) -> str:
         return "NAVIGATE"
     if lowered.startswith("query"):
         return "QUERY"
+    if lowered.startswith("wait"):
+        return "VERIFY"
     if lowered.startswith("crud.create") or "create" in lowered:
         return "CREATE"
     if lowered.startswith("crud.update") or "update" in lowered:
@@ -522,6 +524,7 @@ class ReportContext:
             "run_id": self.run_id,
             "work_id": self.work_id,
             "test_id": self.test_id,
+            "nodeid": self.nodeid,
             "display_name": self.display_name,
             "page": {
                 "menu_path": self.menu_path,
@@ -579,13 +582,11 @@ class ReportContext:
 
     def to_user_properties(self) -> List[tuple[str, str]]:
         return [
-            ("DISPLAY_NAME", self.display_name),
             ("PATH", " > ".join(self.menu_path)),
             ("QUERY", self.query_path),
             ("ACTIONS", ", ".join(self.actions_declared)),
-            ("ARTIFACTS", self.summary_artifacts()),
-            ("DATA", self.summarize_data()),
-            ("FIELDS", self.summarize_fields()),
+            ("STAGE", self.result_stage),
+            ("REASON", self.result_reason_code),
         ]
 
     def _details_block(self, title: str, body: str, open_by_default: bool = False) -> str:
@@ -664,8 +665,8 @@ class ReportContext:
         env_meta = self._env_meta()
         rows = [
             ("Status", self._render_badge(self.result_status)),
-            ("Display", html.escape(self.display_name) or "-"),
-            ("Menu Path", html.escape(menu) or "-"),
+            ("Display", html.escape(decode_escaped_unicode(self.display_name)) or "-"),
+            ("Menu Path", html.escape(decode_escaped_unicode(menu)) or "-"),
             ("Query Path", html.escape(self.query_path) if self.query_path else "-"),
             ("URL", html.escape(url) if url else "-"),
             ("Actions", html.escape(actions)),
@@ -763,7 +764,9 @@ class ReportContext:
             for artifact in screenshots[:6]:
                 path = artifact.get("path", "")
                 name = artifact.get("name", "")
-                caption = html.escape(name or artifact.get("meta", {}).get("stage", "screenshot"))
+                caption = html.escape(
+                    decode_escaped_unicode(name or artifact.get("meta", {}).get("stage", "screenshot"))
+                )
                 image_src = self._artifact_image_src(artifact)
                 screenshot_html.append(
                     f"<div style='margin:4px 0'><a href='{html.escape(path)}'>{caption}</a>"
@@ -771,9 +774,7 @@ class ReportContext:
                 )
             if len(screenshots) > 6:
                 extra = [a.get("path", "") for a in screenshots[6:]]
-                screenshot_html.append(
-                    f"<div>More screenshots: {html.escape(', '.join(extra))}</div>"
-                )
+                screenshot_html.append(f"<div>More screenshots: {html.escape(', '.join(extra))}</div>")
         else:
             screenshot_html.append("<div>No screenshots</div>")
 
@@ -843,7 +844,8 @@ class ReportContext:
             path = artifact.get("path", "")
             name = artifact.get("name", "")
             marker = " (required)" if Path(path).name in essentials else ""
-            items.append(f"<li><a href='{html.escape(path)}'>{html.escape(name or path)}</a>{marker}</li>")
+            display = decode_escaped_unicode(name or path)
+            items.append(f"<li><a href='{html.escape(path)}'>{html.escape(display)}</a>{marker}</li>")
         return "<ul>" + "".join(items) + "</ul>" if items else "<div>-</div>"
 
     def _trim_mapping_candidates(self, mapping: Dict[str, Any]) -> Dict[str, Any]:
@@ -994,7 +996,14 @@ class ReportContext:
                 url = context.get("url")
                 timeout = context.get("timeout_ms")
                 logs.append(f"  wait target={target} url={url} timeout_ms={timeout}")
-        for step in self.steps[-30:]:
+        steps = self.steps
+        last_fail_index = None
+        for idx in range(len(steps) - 1, -1, -1):
+            if steps[idx].get("outcome") == "FAIL":
+                last_fail_index = idx
+                break
+        slice_steps = steps[last_fail_index:] if last_fail_index is not None else steps[-30:]
+        for step in slice_steps[-30:]:
             logs.append(
                 f"[{step.get('outcome')}] {step.get('name')} | {step.get('title')} | {step.get('target', '')}"
             )
@@ -1135,11 +1144,12 @@ def get_report_context(item) -> ReportContext:
         return ctx
     run_id = get_work_id(item.config)
     work_id = sanitize_filename(item.nodeid)
+    test_id = sanitize_filename(item.nodeid)
     artifacts_dir = settings.RESULTS_DIR / run_id / work_id
     ctx = ReportContext(
         run_id=run_id,
         work_id=work_id,
-        test_id=item.nodeid,
+        test_id=test_id,
         nodeid=item.nodeid,
         artifacts_dir=artifacts_dir,
     )

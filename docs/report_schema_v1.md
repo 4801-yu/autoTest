@@ -10,7 +10,8 @@
 - 渲染器必须按版本分支处理：1.x 可向后兼容新增字段；删除/重命名必须升主版本。
 - `run_id: str`，必填。一次 pytest 运行的唯一标识（建议：YYYYMMDD_HHMMSS 或 CI build id）。
 - `work_id: str`，必填。用例唯一标识（建议 = pytest nodeid 或其 hash；同时用于 artifacts 目录名）。
-- `test_id: str`，必填。pytest nodeid 原文（用于定位用例源）。
+- `test_id: str`，必填。pytest nodeid 的安全化版本（用于路径/文件名）。
+- `nodeid: str`，必填。pytest nodeid 原文（用于定位用例源）。
 - `display_name: str`，可选。报告上显示的友好名称（例如：基础数据 > 物料列表）。
 
 ### 1.2 页面与导航信息
@@ -245,7 +246,7 @@ MappingDiagnostics（建议结构）：
 ## 4. 最小必填集（强约束）
 
 每条用例至少必须输出：
-- schema_version/run_id/work_id/test_id
+- schema_version/run_id/work_id/test_id/nodeid
 - page.menu_path（或 display_name）
 - env.base_url/browser/headless/viewport
 - actions.declared/executed
