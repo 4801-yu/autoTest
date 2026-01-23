@@ -27,6 +27,8 @@ class SmokePageResult:
     soft_fails: List[str]
     errors: List[str]
     query_check: Dict[str, Any]
+    stage_records: List[Dict[str, Any]]
+    result_summary: Dict[str, Any]
 
 
 class SmokeFlow:
@@ -192,6 +194,52 @@ class SmokeFlow:
         except Exception:
             return ""
 
+    def _reason_from_message(self, message: str) -> str:
+        lower = message.lower()
+        if "权限" in message or "permission" in lower:
+            return "PERMISSION_MISMATCH"
+        if "超时" in message or "timeout" in lower:
+            return "WAIT_TIMEOUT"
+        if "弹窗" in message or "dialog" in lower:
+            return "DIALOG_NOT_APPEAR"
+        if "列" in message:
+            return "COLUMN_MISALIGN"
+        if "字段" in message and "表格" in message:
+            return "FIELD_MAPPING_FAIL"
+        if "后端" in message or "toast" in lower:
+            return "BACKEND_ERROR_TOAST"
+        if "导航" in message or "navigate" in lower:
+            return "NAVIGATE_FAIL"
+        return "UNEXPECTED_EXCEPTION"
+
+    def _primary_keys(self, data: Dict[str, Any]) -> Dict[str, Any]:
+        keys = list(data.keys())
+        pri = [k for k in keys if any(x in k for x in ["编码", "名称", "单号", "编号"])]
+        selected = pri[:3] if pri else keys[:3]
+        return {k: data[k] for k in selected if k in data}
+
+    def _record_stage(
+        self,
+        records: List[Dict[str, Any]],
+        stage: str,
+        status: str,
+        summary: str,
+        *,
+        error: Optional[Dict[str, Any]] = None,
+        evidence: Optional[Dict[str, Any]] = None,
+        data: Optional[Dict[str, Any]] = None,
+    ) -> None:
+        payload = {
+            "stage": stage,
+            "status": status,
+            "summary": summary,
+            "evidence": evidence
+            or {"screenshots": [], "table_snapshots": 0, "notifications": 0},
+            "data": data,
+            "error": error,
+        }
+        records.append({k: v for k, v in payload.items() if v not in (None, "")})
+
     def _ensure_page_ready(self) -> None:
         # 语义等待：页面可交互 + loading 消失 +（可选）table ready
         try:
@@ -216,6 +264,7 @@ class SmokeFlow:
         capabilities: Dict[str, bool] = {}
         query_check: Dict[str, Any] = {}
         report_ctx = getattr(self.t, "report_ctx", None)
+        stage_records: List[Dict[str, Any]] = []
 
         page_name = " > ".join(spec.menu_path)
 
@@ -223,6 +272,15 @@ class SmokeFlow:
         ok = self.t.navigate_to(spec.menu_path, query_path=spec.query_path)
         if not ok:
             errors.append("导航失败")
+            self._record_stage(
+                stage_records,
+                "NAVIGATE",
+                "FAILED",
+                "navigation failed",
+                error={"reason_code": "NAVIGATE_FAIL", "message": "导航失败"},
+            )
+            if report_ctx:
+                report_ctx.stage_records = list(stage_records)
             return SmokePageResult(
                 page=page_name,
                 menu_path=list(spec.menu_path),
@@ -236,7 +294,10 @@ class SmokeFlow:
                 soft_fails=soft_fails,
                 errors=errors,
                 query_check=query_check,
+                stage_records=stage_records,
+                result_summary={},
             )
+        self._record_stage(stage_records, "NAVIGATE", "PASSED", "navigation ok")
 
         self._ensure_page_ready()
 
@@ -244,6 +305,15 @@ class SmokeFlow:
         err = self._page_backend_error()
         if err:
             errors.append(f"页面后端错误提示: {err}")
+            self._record_stage(
+                stage_records,
+                "VERIFY",
+                "FAILED",
+                "backend error toast",
+                error={"reason_code": "BACKEND_ERROR_TOAST", "message": err},
+            )
+            if report_ctx:
+                report_ctx.stage_records = list(stage_records)
             return SmokePageResult(
                 page=page_name,
                 menu_path=list(spec.menu_path),
@@ -257,6 +327,8 @@ class SmokeFlow:
                 soft_fails=soft_fails,
                 errors=errors,
                 query_check=query_check,
+                stage_records=stage_records,
+                result_summary={},
             )
 
         # 2) 探测（capabilities 一律用 dict）
@@ -270,6 +342,7 @@ class SmokeFlow:
             "update": True,
             "delete_row": True,
         }
+        self._record_stage(stage_records, "PROBE", "PASSED", "capabilities probed")
 
         # 3) 查询字段抽取（声明有“查询”动作才做）
         if spec.has_action("查询"):
@@ -288,6 +361,13 @@ class SmokeFlow:
                 (soft_fails if soft_fail else errors).append(msg)
                 if report_ctx:
                     report_ctx.add_step("query.assert", {"result": "skip", "error": msg})
+                self._record_stage(
+                    stage_records,
+                    "QUERY_META",
+                    "SKIPPED",
+                    msg,
+                    error={"reason_code": "PERMISSION_MISMATCH", "message": msg},
+                )
 
             else:
                 # 2) 抽取查询字段元信息
@@ -301,6 +381,12 @@ class SmokeFlow:
                     executed.append("query_meta")
                     if report_ctx:
                         report_ctx.add_step("获取到的查询框字段及类型", {"fields": titles})
+                    self._record_stage(
+                        stage_records,
+                        "QUERY_META",
+                        "PASSED",
+                        f"query fields={len(titles)}",
+                    )
 
                 except Exception as e:
                     msg = f"查询字段抽取失败: {e}"
@@ -308,6 +394,13 @@ class SmokeFlow:
                     soft_fails.append(msg)
                     if report_ctx:
                         report_ctx.add_step("query.meta", {"result": "fail", "error": msg})
+                    self._record_stage(
+                        stage_records,
+                        "QUERY_META",
+                        "FAILED",
+                        msg,
+                        error={"reason_code": "QUERY_CONSISTENCY_FAILED", "message": msg},
+                    )
 
                 # 3) 如果有字段，执行抽样回填 + 查询校验
                 if query_check["query_fields"]:
@@ -325,6 +418,17 @@ class SmokeFlow:
                         ]
                         if failed_records:
                             soft_fails.append(f"查询字段校验失败数: {len(failed_records)}")
+                        status = "PASSED" if query_check.get("passed") else "FAILED"
+                        self._record_stage(
+                            stage_records,
+                            "QUERY_ASSERT",
+                            status,
+                            f"query check passed={query_check.get('passed')}",
+                            error=None if status == "PASSED" else {
+                                "reason_code": "QUERY_CONSISTENCY_FAILED",
+                                "message": "查询字段校验失败",
+                            },
+                        )
 
                     except Exception as e:
                         msg = f"查询失败: {e}"
@@ -332,6 +436,13 @@ class SmokeFlow:
                         soft_fails.append(msg)
                         if report_ctx:
                             report_ctx.add_step("query.assert", {"result": "fail", "error": msg})
+                        self._record_stage(
+                            stage_records,
+                            "QUERY_ASSERT",
+                            "FAILED",
+                            msg,
+                            error={"reason_code": "QUERY_CONSISTENCY_FAILED", "message": msg},
+                        )
 
                     finally:
                         # 3.3 清理：尽量重置，避免污染后续动作
@@ -351,6 +462,16 @@ class SmokeFlow:
                             soft_fails.append(msg)
                         if report_ctx:
                             report_ctx.add_step("query.assert", {"result": "skip", "error": msg})
+                        self._record_stage(
+                            stage_records,
+                            "QUERY_ASSERT",
+                            "SKIPPED",
+                            msg,
+                            error={"reason_code": "QUERY_CONSISTENCY_FAILED", "message": msg},
+                        )
+        else:
+            self._record_stage(stage_records, "QUERY_META", "SKIPPED", "query not declared")
+            self._record_stage(stage_records, "QUERY_ASSERT", "SKIPPED", "query not declared")
 
         # 4) 新增
         created_criteria: Optional[Dict[str, str]] = None
@@ -360,6 +481,13 @@ class SmokeFlow:
             if not capabilities["create"]:
                 msg = "声明有新增权限，但 UI 未探测到“新增”按钮"
                 (soft_fails if soft_fail else errors).append(msg)
+                self._record_stage(
+                    stage_records,
+                    "CREATE",
+                    "SKIPPED",
+                    msg,
+                    error={"reason_code": "PERMISSION_MISMATCH", "message": msg},
+                )
             else:
                 try:
                     self.t.finder.button("新增").click()
@@ -391,10 +519,37 @@ class SmokeFlow:
                             "smoke.create",
                             {"result": "pass", "criteria": criteria, "filled": filled},
                         )
+                    self._record_stage(
+                        stage_records,
+                        "CREATE",
+                        "PASSED",
+                        "create ok",
+                        data={"criteria": criteria},
+                    )
                 except Exception as e:
                     errors.append(f"新增失败: {e}")
                     if report_ctx:
                         report_ctx.add_step("smoke.create", {"result": "fail", "error": str(e)})
+                    self._record_stage(
+                        stage_records,
+                        "CREATE",
+                        "FAILED",
+                        f"create failed: {e}",
+                        error={"reason_code": "UNEXPECTED_EXCEPTION", "message": str(e)},
+                    )
+        else:
+            self._record_stage(stage_records, "CREATE", "SKIPPED", "create not declared")
+
+        if spec.has_action("编辑"):
+            self._record_stage(stage_records, "UPDATE", "SKIPPED", "update not executed")
+        if spec.has_action("删除") or spec.has_action("批量删除"):
+            self._record_stage(stage_records, "DELETE", "SKIPPED", "delete not executed")
+        self._record_stage(
+            stage_records,
+            "DONE",
+            "FAILED" if errors else "PASSED",
+            "finished",
+        )
 
         # # 5) 编辑（仅在新增成功且声明有编辑时做）
         # if spec.has_action("编辑") and created_row_index is not None:
@@ -458,6 +613,43 @@ class SmokeFlow:
         #         except Exception as e:
         #             errors.append(f"删除失败: {e}")
 
+        result_summary: Dict[str, Any] = {}
+        if report_ctx:
+            error_message = errors[-1] if errors else ""
+            reason_code = self._reason_from_message(error_message) if errors else "NONE"
+            status = "FAILED" if errors else ("SOFT_FAIL" if soft_fails else "PASSED")
+            last_stage = next(
+                (rec.get("stage") for rec in reversed(stage_records) if rec.get("status") == "FAILED"),
+                "DONE",
+            )
+            checks = {
+                "crud": report_ctx._crud_metrics(),
+                "query_check": report_ctx._normalize_checks({"query_check": query_check}).get("query_check", {}),
+            }
+            repro = {
+                "query_path": spec.query_path or "",
+                "url": getattr(self.t.page, "url", ""),
+                "criteria": created_criteria or {},
+                "primary_keys": self._primary_keys(generated_data),
+            }
+            report_ctx.stage_records = list(stage_records)
+            report_ctx.set_result(
+                status=status,
+                stage=last_stage,
+                reason_code=reason_code,
+                message=str(error_message)[:120] if error_message else "OK",
+                checks=checks,
+                repro=repro,
+            )
+            result_summary = {
+                "status": status,
+                "stage": last_stage,
+                "reason_code": reason_code,
+                "message": str(error_message)[:120] if error_message else "OK",
+                "checks": checks,
+                "repro": repro,
+            }
+
         return SmokePageResult(
             page=page_name,
             menu_path=list(spec.menu_path),
@@ -471,4 +663,6 @@ class SmokeFlow:
             soft_fails=soft_fails,
             errors=errors,
             query_check=query_check,
+            stage_records=stage_records,
+            result_summary=result_summary,
         )

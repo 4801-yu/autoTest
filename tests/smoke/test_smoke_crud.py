@@ -43,9 +43,12 @@ class TestSmokeCrud(BaseTest):
         report_ctx.add_data(result.generated_data)
         report_ctx.add_fields("form", result.fields.get("form", []))
         report_ctx.add_fields("query", result.fields.get("query", []))
+        report_ctx.add_fields("table", result.fields.get("table", []))
         report_ctx.set_checks({"query_check": result.query_check})
         for action in result.executed:
             report_ctx.add_executed_action(action)
+        if result.stage_records:
+            report_ctx.stage_records = list(result.stage_records)
 
         # 落盘（便于排查）
         out_dir = settings.RESULTS_DIR / "smoke"
@@ -53,17 +56,19 @@ class TestSmokeCrud(BaseTest):
         safe_name = sanitize_filename(spec.full_menu or spec.menu_path[-1])
         file = out_dir / f"{safe_name}_smoke.json"
         write_json(file, result.__dict__)
-        report_ctx.add_artifact(file, name="smoke_result")
+        report_ctx.add_artifact(file, name="smoke_result", kind="json", stage="DONE")
 
         # 规则：硬错误直接 fail；soft-fail 只记录不 fail
         if result.errors:
-            message = str(result.errors[-1])[:120]
-            report_ctx.set_result(
-                status="FAILED",
-                stage=report_ctx._last_stage(),
-                reason_code="UNEXPECTED_EXCEPTION",
-                message=message,
-            )
+            if result.result_summary:
+                report_ctx.set_result(
+                    status=result.result_summary.get("status", "FAILED"),
+                    stage=result.result_summary.get("stage", report_ctx._last_stage()),
+                    reason_code=result.result_summary.get("reason_code", "UNEXPECTED_EXCEPTION"),
+                    message=result.result_summary.get("message", "")[:120],
+                    checks=result.result_summary.get("checks", {}),
+                    repro=result.result_summary.get("repro", {}),
+                )
             for err in result.errors:
                 report_ctx.add_error(err)
             pytest.fail(f"{result.page} 执行失败: {result.errors} | soft={result.soft_fails}")
