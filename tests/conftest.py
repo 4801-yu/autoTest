@@ -33,7 +33,6 @@ from utils.paths import sanitize_filename
 from utils.helpers import decode_escaped_unicode
 from utils.reports.report_context import get_report_context
 
-from py.xml import html
 from pytest_html import extras
 
 if os.name == "nt":
@@ -187,15 +186,24 @@ def _user_properties_to_dict(user_properties: List[Tuple[str, str]]) -> Dict[str
     return {key: value for key, value in user_properties}
 
 
+def _th(text: str) -> str:
+    return f"<th>{html_lib.escape(str(text))}</th>"
+
+
+def _td(text: str) -> str:
+    return f"<td>{html_lib.escape(str(text))}</td>"
+
+
 def pytest_html_results_table_header(cells):
     # 健壮性：只有 cells 足够长才插入
     if len(cells) >= 2:
-        cells.insert(2, html.th("PATH"))
-        cells.insert(3, html.th("QUERY"))
-        cells.insert(4, html.th("ACTIONS"))
-        cells.insert(5, html.th("ARTIFACTS"))
-        cells.insert(6, html.th("DATA"))
-        cells.insert(7, html.th("FIELDS"))
+        cells.insert(2, _th("PATH"))
+        cells.insert(3, _th("QUERY"))
+        cells.insert(4, _th("ACTION"))
+        cells.insert(5, _th("ARTIFACTS"))
+        cells.insert(6, _th("DATA"))
+        cells.insert(7, _th("FIELDS"))
+        cells.insert(8, _th("STAGES"))
 
 
 def pytest_html_results_table_row(report, cells):
@@ -206,16 +214,17 @@ def pytest_html_results_table_row(report, cells):
     nodeid = decode_escaped_unicode(report.nodeid)
 
     # TEST 列展示 nodeid（路径）
-    cells[1] = html.td(html_lib.escape(nodeid))
+    cells[1] = _td(nodeid)
 
     # 插入扩展列（结构满足才插）
     if len(cells) >= 2:
-        cells.insert(2, html.td(html_lib.escape(props.get("PATH", ""))))
-        cells.insert(3, html.td(html_lib.escape(props.get("QUERY", ""))))
-        cells.insert(4, html.td(html_lib.escape(props.get("ACTIONS", ""))))
-        cells.insert(5, html.td(html_lib.escape(props.get("ARTIFACTS", ""))))
-        cells.insert(6, html.td(html_lib.escape(props.get("DATA", ""))))
-        cells.insert(7, html.td(html_lib.escape(props.get("FIELDS", ""))))
+        cells.insert(2, _td(props.get("PATH", "")))
+        cells.insert(3, _td(props.get("QUERY", "")))
+        cells.insert(4, _td(props.get("ACTION", "")))
+        cells.insert(5, _td(props.get("ARTIFACTS", "")))
+        cells.insert(6, _td(props.get("DATA", "")))
+        cells.insert(7, _td(props.get("FIELDS", "")))
+        cells.insert(8, _td(props.get("STAGES", "")))
 
 
 # ---------------- 失败截图 + ReportContext 落地（唯一入口） ----------------

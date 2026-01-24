@@ -74,6 +74,7 @@ class BaseTest:
             "probe",
             "finder",
             "waiter",
+            "form_utils",
             "dialog_utils",
             "query_panel",
             "table_utils",

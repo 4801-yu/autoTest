@@ -20,6 +20,7 @@ import json
 from config.settings import settings
 from utils.helpers import UIAutomationError, write_json
 from utils.paths import sanitize_filename
+from tests.smoke.reporting.report_builder import ReportBuilder
 
 
 def _now_ts() -> str:
@@ -28,6 +29,21 @@ def _now_ts() -> str:
 
 def _format_json(data: Any) -> str:
     return json.dumps(data, ensure_ascii=False, indent=2)
+
+
+def _unique_extend(target: List[Any], values: List[Any]) -> None:
+    def _key(value: Any) -> str:
+        if isinstance(value, dict):
+            return json.dumps(value, ensure_ascii=False, sort_keys=True, default=str)
+        return str(value)
+
+    seen = {_key(item) for item in target}
+    for value in values:
+        key = _key(value)
+        if key in seen:
+            continue
+        target.append(value)
+        seen.add(key)
 
 
 @dataclass
@@ -39,18 +55,27 @@ class ReportContext:
     test_title: str = ""
     menu_path: str = ""
     query_path: str = ""
+    page_url: str = ""
     actions: List[str] = field(default_factory=list)
-    capabilities: Dict[str, bool] = field(default_factory=dict)
+    action: str = ""
+    action_status: str = ""
+    final_status: str = ""
+    capabilities: Dict[str, Any] = field(default_factory=dict)
     generated_data: Dict[str, Any] = field(default_factory=dict)
-    fields: Dict[str, List[str]] = field(default_factory=lambda: {"form": [], "table": [], "query": []})
+    fields: Dict[str, List[Any]] = field(default_factory=lambda: {"form": [], "table": [], "query": []})
+    stage_data: Dict[str, List[Dict[str, Any]]] = field(default_factory=dict)
+    stage_records: List[Dict[str, Any]] = field(default_factory=list)
+    current_stage: str = ""
     steps: List[Dict[str, Any]] = field(default_factory=list)
     tables: List[Dict[str, Any]] = field(default_factory=list)
     dialogs: List[Dict[str, Any]] = field(default_factory=list)
     notifications: List[Dict[str, Any]] = field(default_factory=list)
+    warnings: List[Dict[str, Any]] = field(default_factory=list)
     errors: List[Dict[str, Any]] = field(default_factory=list)
     soft_fails: List[str] = field(default_factory=list)
     artifacts_dir: Path = field(default_factory=Path)
     artifacts: List[str] = field(default_factory=list)
+    artifact_records: List[Dict[str, Any]] = field(default_factory=list)
     started_at: str = field(default_factory=_now_ts)
     ended_at: str = ""
 
@@ -61,6 +86,9 @@ class ReportContext:
         self.menu_path = menu_path or ""
         if query_path is not None:
             self.query_path = query_path
+
+    def set_page_url(self, url: str) -> None:
+        self.page_url = url or ""
 
     def set_display_name(self, display_name: str) -> None:
         self.display_name = display_name or ""
@@ -73,7 +101,51 @@ class ReportContext:
         if action and action not in self.actions:
             self.actions.append(action)
 
-    def set_capabilities(self, capabilities: Dict[str, bool]) -> None:
+    def set_action(self, action: str, *, status: Optional[str] = None) -> None:
+        if not action:
+            return
+        self.action = action
+        self.add_action(action)
+        if status:
+            self.action_status = status
+
+    def set_final_status(self, status: str) -> None:
+        self.final_status = status or ""
+
+    def set_stage(self, stage_name: str, *, description: str = "") -> None:
+        self.current_stage = stage_name or ""
+        if stage_name:
+            payload = {"stage": stage_name}
+            if description:
+                payload["description"] = description
+            self.add_step("stage.started", payload)
+
+    def add_stage_record(
+        self,
+        *,
+        stage_name: str,
+        status: str,
+        summary: str,
+        error: Optional[Dict[str, Any]] = None,
+        duration_ms: int = 0,
+    ) -> None:
+        record = {
+            "stage_name": stage_name,
+            "status": status,
+            "summary": summary,
+            "duration_ms": int(duration_ms or 0),
+            "error": error or {},
+        }
+        self.stage_records.append(record)
+        self.add_step("stage.ended", record)
+
+    def add_stage_data(self, stage_name: str, data: Dict[str, Any]) -> None:
+        if not stage_name:
+            stage_name = self.current_stage or "unknown"
+        self.stage_data.setdefault(stage_name, [])
+        self.stage_data[stage_name].append(data)
+
+    def set_capabilities(self, capabilities: Dict[str, Any]) -> None:
         self.capabilities = dict(capabilities)
 
     def add_data(self, data: Dict[str, Any]) -> None:
@@ -81,33 +153,37 @@ class ReportContext:
             return
         self.generated_data.update(data)
 
-    def add_fields(self, category: str, values: List[str]) -> None:
+    def add_fields(self, category: str, values: List[Any]) -> None:
         if not values:
             return
         if category not in self.fields:
             self.fields[category] = []
-        existing = set(self.fields[category])
-        for value in values:
-            if value and value not in existing:
-                self.fields[category].append(value)
-                existing.add(value)
+        _unique_extend(self.fields[category], list(values))
 
     def add_soft_fail(self, message: str) -> None:
         if message:
             self.soft_fails.append(message)
 
-    def add_error(self, error: Union[str, Exception, UIAutomationError]) -> None:
+    def add_warning(self, message: str, *, context: Optional[Dict[str, Any]] = None) -> None:
+        if not message:
+            return
+        self.warnings.append({"message": message, "context": context or {}})
+
+    def add_error(self, error: Union[str, Exception, UIAutomationError, Dict[str, Any]]) -> None:
         """
         记录错误信息（统一异常出口）。
 
         Args:
-            error: UIAutomationError、Exception 或字符串。
+            error: UIAutomationError、Exception、dict 或字符串。
 
         说明:
             - UIAutomationError 会保留 code/context/url 等诊断字段。
+            - dict 会直接落地。
             - 普通异常则记录 message 字符串。
         """
-        if isinstance(error, UIAutomationError):
+        if isinstance(error, dict):
+            self.errors.append(error)
+        elif isinstance(error, UIAutomationError):
             self.errors.append(
                 {
                     "message": error.message,
@@ -186,12 +262,37 @@ class ReportContext:
         """
         self.notifications.append({"title": title, "message": message, "level": level})
 
-    def add_artifact(self, path: Path) -> None:
+    def _relative_artifact(self, path: Path | str) -> str:
+        raw = Path(path)
         try:
-            relative = path.relative_to(settings.RESULTS_DIR)
-            self.artifacts.append(relative.as_posix())
+            relative = raw.relative_to(settings.RESULTS_DIR)
+            return relative.as_posix()
         except ValueError:
-            self.artifacts.append(str(path))
+            return str(raw)
+
+    def add_artifact(self, path: Path | str) -> None:
+        relative = self._relative_artifact(path)
+        self.artifacts.append(relative)
+        self.artifact_records.append({"path": relative, "kind": "artifact", "label": relative, "meta": {}})
+
+    def add_artifact_record(
+        self,
+        *,
+        path: Path | str,
+        kind: str,
+        label: Optional[str] = None,
+        meta: Optional[Dict[str, Any]] = None,
+    ) -> None:
+        relative = self._relative_artifact(path)
+        record = {
+            "path": relative,
+            "kind": kind,
+            "label": label or kind,
+            "meta": meta or {},
+        }
+        self.artifact_records.append(record)
+        if relative not in self.artifacts:
+            self.artifacts.append(relative)
 
     def finalize(self) -> None:
         if not self.ended_at:
@@ -206,18 +307,26 @@ class ReportContext:
             "test_title": self.test_title or self.display_name,
             "menu_path": self.menu_path,
             "query_path": self.query_path,
+            "page_url": self.page_url,
             "actions": self.actions,
+            "action": self.action,
+            "action_status": self.action_status,
+            "final_status": self.final_status,
             "capabilities": self.capabilities,
             "generated_data": self.generated_data,
             "fields": self.fields,
+            "stage_data": self.stage_data,
+            "stage_records": self.stage_records,
             "steps": self.steps,
             "tables": self.tables,
             "dialogs": self.dialogs,
             "notifications": self.notifications,
+            "warnings": self.warnings,
             "soft_fails": self.soft_fails,
             "errors": self.errors,
             "artifacts_dir": str(self.artifacts_dir),
             "artifacts": self.artifacts,
+            "artifact_records": self.artifact_records,
             "started_at": self.started_at,
             "ended_at": self.ended_at,
         }
@@ -243,6 +352,13 @@ class ReportContext:
             ]
         )
 
+    def summarize_stages(self) -> str:
+        if not self.stage_records:
+            return ""
+        passed = sum(1 for r in self.stage_records if str(r.get("status", "")).upper() in {"PASS", "PASSED"})
+        failed = sum(1 for r in self.stage_records if str(r.get("status", "")).upper() in {"FAIL", "FAILED"})
+        return f"pass={passed}, fail={failed}"
+
     def summary_artifacts(self) -> str:
         return ", ".join(self.artifacts)
 
@@ -251,41 +367,19 @@ class ReportContext:
             ("DISPLAY_NAME", self.display_name),
             ("PATH", self.menu_path),
             ("QUERY", self.query_path),
-            ("ACTIONS", ", ".join(self.actions)),
+            ("ACTION", self.action or ", ".join(self.actions)),
             ("ARTIFACTS", self.summary_artifacts()),
             ("DATA", self.summarize_data()),
             ("FIELDS", self.summarize_fields()),
+            ("STAGES", self.summarize_stages()),
         ]
 
     def _details_block(self, title: str, body: str) -> str:
         return f"<details><summary>{html.escape(title)}</summary><pre>{html.escape(body)}</pre></details>"
 
     def to_html_details(self) -> str:
-        metadata = {
-            "menu_path": self.menu_path,
-            "query_path": self.query_path,
-            "actions": self.actions,
-            "generated_data": self.generated_data,
-        }
-        parts = [
-            self._details_block("Metadata", _format_json(metadata)),
-            self._details_block("Generated Data", _format_json(self.generated_data)),
-            self._details_block("Page Fields", _format_json(self.fields)),
-            self._details_block("Capability Probe", _format_json(self.capabilities)),
-            self._details_block("Steps", _format_json(self.steps)),
-            self._details_block("Tables", _format_json(self.tables)),
-            self._details_block("Dialogs", _format_json(self.dialogs)),
-            self._details_block("Notifications", _format_json(self.notifications)),
-        ]
+        return ReportBuilder().build_details(self)
 
-        if self.soft_fails:
-            parts.append(self._details_block("Soft Fails", _format_json(self.soft_fails)))
-        if self.errors:
-            parts.append(self._details_block("Errors", _format_json(self.errors)))
-        if self.artifacts:
-            parts.append(self._details_block("Artifacts", _format_json(self.artifacts)))
-
-        return "".join(parts)
 
 
 def get_work_id(config) -> str:
