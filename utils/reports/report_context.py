@@ -230,6 +230,9 @@ class ReportContext:
         detail: Optional[Dict[str, Any]] = None,
         stage: str = "",
         error: str = "",
+        started_at: str = "",
+        ended_at: str = "",
+        url: str = "",
     ) -> None:
         self.wait_records.append(
             {
@@ -241,6 +244,9 @@ class ReportContext:
                 "detail": detail or {},
                 "stage": stage or self.stage,
                 "error": error,
+                "started_at": started_at,
+                "ended_at": ended_at,
+                "url": url,
             }
         )
 
@@ -297,6 +303,11 @@ class ReportContext:
                 self.final_status = "FAILED"
             else:
                 self.final_status = "PASSED"
+        if self.wait_records:
+            try:
+                self.add_step("wait.summary", {"top3_by_stage": self.summarize_waits()})
+            except Exception:
+                pass
 
     # ---------------- 导出 ----------------
     def to_dict(self) -> Dict[str, Any]:

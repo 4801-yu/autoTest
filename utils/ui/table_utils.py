@@ -220,11 +220,12 @@ class TableUtils:
         last_rows: List[Dict[str, Any]] = []
 
         while True:
-            try:
-                self.waiter.table_ready(timeout_ms=min(1500, max(timeout_ms, 0) or 1500))
-            except Exception:
-                # 某些页面没有明显 table_ready 信号，继续尝试读取
-                pass
+            if timeout_ms > 0:
+                try:
+                    self.waiter.table_ready(timeout_ms=min(1500, max(timeout_ms, 0) or 1500))
+                except Exception:
+                    # 某些页面没有明显 table_ready 信号，继续尝试读取
+                    pass
 
             last_rows = self.get_rows(limit=limit)
             for idx, row in enumerate(last_rows):
@@ -255,6 +256,13 @@ class TableUtils:
             except Exception:
                 pass
         return None
+
+    def row_count(self) -> int:
+        """快速获取表格行数（当前页）。"""
+        try:
+            return self._body_rows().count()
+        except Exception:
+            return 0
 
     def click_row(self, index: int) -> None:
         """点击行。"""

@@ -57,6 +57,10 @@ class TestConfig:
     WAIT = {
         "fast_timeout_ms": 1500,
         "short_timeout_ms": 12000,
+        "submit_budget_ms": 10000,
+        "delete_budget_ms": 15000,
+        "verification_budget_ms": 20000,
+        "capability_budget_ms": 5000,
         "page_ready_timeout_ms": 12000,
         "table_ready_timeout_ms": 12000,
         "dialog_ready_timeout_ms": 10000,
@@ -68,7 +72,6 @@ class TestConfig:
         "find_row_limit": 20,
         "find_row_poll_interval_ms": 250,
         "verification_item_timeout_ms": 6000,
-        "verification_total_timeout_ms": 20000,
         "delete_verify_timeout_ms": 12000,
         "query_timeout_ms": 10000,
         "query_reset_timeout_ms": 8000,

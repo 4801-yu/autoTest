@@ -15,7 +15,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 import time
 
 from playwright.sync_api import Locator, Page
@@ -106,6 +106,7 @@ class Waiter:
             else min(self._timeout("fast_timeout_ms", 1500), timeout_ms)
         )
 
+        started_at = self._now_ts()
         start = time.perf_counter()
         deadline = start + (timeout_ms / 1000 if timeout_ms else 0)
         fast_deadline = start + (fast_timeout_ms / 1000 if fast_timeout_ms else 0)
@@ -119,7 +120,7 @@ class Waiter:
                 break
             try:
                 if condition():
-                    self._record_wait(name, start, timeout_ms, "success", reason, detail)
+                    self._record_wait(name, start, timeout_ms, "success", reason, detail, started_at=started_at)
                     return
             except Exception as exc:  # noqa: BLE001
                 last_error = str(exc)
@@ -133,7 +134,7 @@ class Waiter:
                 attempt += 1
             time.sleep(sleep_ms / 1000)
 
-        self._record_wait(name, start, timeout_ms, "timeout", reason, detail, error=last_error)
+        self._record_wait(name, start, timeout_ms, "timeout", reason, detail, error=last_error, started_at=started_at)
         error = WaitTimeoutError(
             f"等待超时: {reason}",
             code="WAIT_TIMEOUT",
@@ -151,10 +152,19 @@ class Waiter:
         Args:
             timeout_ms: 超时时间。
         """
+        started_at = self._now_ts()
         start = time.perf_counter()
         try:
             self.page.wait_for_load_state("networkidle", timeout=timeout_ms)
-            self._record_wait("wait.network_idle", start, timeout_ms, "success", "等待网络空闲", {"state": "networkidle"})
+            self._record_wait(
+                "wait.network_idle",
+                start,
+                timeout_ms,
+                "success",
+                "等待网络空闲",
+                {"state": "networkidle"},
+                started_at=started_at,
+            )
         except Exception as exc:  # noqa: BLE001
             self._record_wait(
                 "wait.network_idle",
@@ -164,6 +174,7 @@ class Waiter:
                 "等待网络空闲",
                 {"state": "networkidle"},
                 error=str(exc),
+                started_at=started_at,
             )
             raise
 
@@ -175,6 +186,7 @@ class Waiter:
             timeout_ms: 超时时间。
         """
         timeout_ms = self._timeout("page_ready_timeout_ms", timeout_ms)
+        started_at = self._now_ts()
         start = time.perf_counter()
         fast_timeout = min(self._timeout("fast_timeout_ms", 1500), timeout_ms)
         detail = {"state": "domcontentloaded"}
@@ -189,7 +201,16 @@ class Waiter:
                     self.page.wait_for_load_state("domcontentloaded", timeout=remaining)
                 except Exception as exc2:  # noqa: BLE001
                     error_msg = str(exc2)
-                    self._record_wait("wait.page_ready", start, timeout_ms, "timeout", "等待页面加载", detail, error=error_msg)
+                    self._record_wait(
+                        "wait.page_ready",
+                        start,
+                        timeout_ms,
+                        "timeout",
+                        "等待页面加载",
+                        detail,
+                        error=error_msg,
+                        started_at=started_at,
+                    )
                     error = WaitTimeoutError(
                         "等待页面加载超时",
                         code="PAGE_READY_TIMEOUT",
@@ -200,7 +221,16 @@ class Waiter:
                         self.report.add_error(error)
                     raise error from exc2
             else:
-                self._record_wait("wait.page_ready", start, timeout_ms, "timeout", "等待页面加载", detail, error=error_msg)
+                self._record_wait(
+                    "wait.page_ready",
+                    start,
+                    timeout_ms,
+                    "timeout",
+                    "等待页面加载",
+                    detail,
+                    error=error_msg,
+                    started_at=started_at,
+                )
                 error = WaitTimeoutError(
                     "等待页面加载超时",
                     code="PAGE_READY_TIMEOUT",
@@ -216,7 +246,15 @@ class Waiter:
                 self.loading_gone(timeout_ms=self._timeout("loading_gone_timeout_ms", timeout_ms))
             except Exception:
                 pass
-        self._record_wait("wait.page_ready", start, timeout_ms, "success", "等待页面加载", detail)
+        self._record_wait(
+            "wait.page_ready",
+            start,
+            timeout_ms,
+            "success",
+            "等待页面加载",
+            detail,
+            started_at=started_at,
+        )
 
     def loading_gone(self, timeout_ms: int = 30000) -> None:
         """
@@ -233,6 +271,7 @@ class Waiter:
             ".ant-spin",
             ".el-skeleton",
         ]
+        started_at = self._now_ts()
         start = time.perf_counter()
 
         def _loading_visible() -> bool:
@@ -247,7 +286,15 @@ class Waiter:
         detail = {"selectors": selectors}
         try:
             if not _loading_visible():
-                self._record_wait("wait.loading_gone", start, timeout_ms, "success", "等待 loading 消失", detail)
+                self._record_wait(
+                    "wait.loading_gone",
+                    start,
+                    timeout_ms,
+                    "success",
+                    "等待 loading 消失",
+                    detail,
+                    started_at=started_at,
+                )
                 return
             self.until(
                 lambda: not _loading_visible(),
@@ -349,6 +396,7 @@ class Waiter:
             timeout_ms: 超时时间。
         """
         timeout_ms = self._timeout("refresh_timeout_ms", timeout_ms)
+        started_at = self._now_ts()
         start = time.perf_counter()
         detail = {"scope": "table"}
         error_msg = ""
@@ -372,7 +420,16 @@ class Waiter:
                 self.loading_gone(timeout_ms=min(timeout_ms, self._timeout("loading_gone_timeout_ms", 8000)))
         except Exception as exc:  # noqa: BLE001
             error_msg = str(exc)
-            self._record_wait("wait.refresh_complete", start, timeout_ms, "timeout", "等待刷新完成", detail, error=error_msg)
+            self._record_wait(
+                "wait.refresh_complete",
+                start,
+                timeout_ms,
+                "timeout",
+                "等待刷新完成",
+                detail,
+                error=error_msg,
+                started_at=started_at,
+            )
             error = WaitTimeoutError(
                 "等待刷新完成超时",
                 code="REFRESH_TIMEOUT",
@@ -383,7 +440,119 @@ class Waiter:
                 self.report.add_error(error)
             raise error from exc
 
-        self._record_wait("wait.refresh_complete", start, timeout_ms, "success", "等待刷新完成", detail)
+        self._record_wait(
+            "wait.refresh_complete",
+            start,
+            timeout_ms,
+            "success",
+            "等待刷新完成",
+            detail,
+            started_at=started_at,
+        )
+
+    def wait_with_budget(
+        self,
+        budget_ms: int,
+        *,
+        checks: Sequence[Tuple[str, Callable[[], bool], Dict[str, Any] | None]],
+        poll_ms: int = 200,
+        fast_ms: Optional[int] = None,
+        fallback_checks: Optional[Sequence[Tuple[str, Callable[[], bool], Dict[str, Any] | None]]] = None,
+        reason: str = "",
+        name: str = "wait.with_budget",
+        detail: Optional[Dict[str, Any]] = None,
+    ) -> bool:
+        """
+        预算式等待：在 budget_ms 内轮询 checks，只要任一条件满足即返回 True。
+        支持 fast_ms 内只跑主 checks，超过 fast_ms 后追加 fallback_checks。
+        """
+        budget_ms = max(int(budget_ms), 0)
+        poll_ms = max(int(poll_ms), 50)
+        fast_ms = max(int(fast_ms or self._timeout("fast_timeout_ms", 1500)), 0)
+        detail = dict(detail or {})
+        detail["checks"] = [name for name, _, _ in checks]
+        if fallback_checks:
+            detail["fallback_checks"] = [name for name, _, _ in fallback_checks]
+
+        started_at = self._now_ts()
+        start = time.perf_counter()
+        deadline = start + (budget_ms / 1000 if budget_ms else 0)
+        errors: Dict[str, str] = {}
+        attempts = 0
+
+        def _run(check_list: Iterable[Tuple[str, Callable[[], bool], Dict[str, Any] | None]]) -> Optional[str]:
+            for check_name, fn, extra in check_list:
+                try:
+                    if fn():
+                        if extra:
+                            detail.setdefault("hit_detail", {}).update(extra)
+                        return check_name
+                except Exception as exc:  # noqa: BLE001
+                    errors[check_name] = str(exc)
+            return None
+
+        while True:
+            now = time.perf_counter()
+            if budget_ms == 0 or now > deadline:
+                break
+            check_list: List[Tuple[str, Callable[[], bool], Dict[str, Any] | None]] = list(checks)
+            if fallback_checks and (now - start) * 1000 >= fast_ms:
+                check_list.extend(list(fallback_checks))
+            hit = _run(check_list)
+            attempts += 1
+            if hit:
+                detail["hit"] = hit
+                detail["attempts"] = attempts
+                self._record_wait(name, start, budget_ms, "success", reason, detail, started_at=started_at)
+                return True
+            time.sleep(poll_ms / 1000)
+
+        detail["attempts"] = attempts
+        if errors:
+            detail["errors"] = errors
+        self._record_wait(name, start, budget_ms, "timeout", reason, detail, error="budget_exhausted", started_at=started_at)
+        return False
+
+    def try_dialog_gone(self) -> bool:
+        selector = (
+            ".el-dialog:visible, .el-overlay-dialog:visible, "
+            ".el-message-box:visible, .overlay-message-box:visible, "
+            ".ant-modal:visible, [role='dialog']:visible"
+        )
+        try:
+            return self.page.locator(selector).count() == 0
+        except Exception:
+            return False
+
+    def try_table_ready(self) -> bool:
+        try:
+            table_root = self.probe.locate_table_root()
+            return bool(table_root and table_root.count() > 0 and table_root.first.is_visible())
+        except Exception:
+            return False
+
+    def try_loading_gone(self) -> bool:
+        selectors = [
+            ".el-loading-mask",
+            ".vxe-loading",
+            ".vxe-table--loading",
+            ".ant-spin",
+            ".el-skeleton",
+        ]
+        for selector in selectors:
+            try:
+                if self.page.locator(selector).first.is_visible():
+                    return False
+            except Exception:
+                continue
+        return True
+
+    def try_network_idle(self, timeout_ms: int = 300) -> bool:
+        try:
+            self.page.wait_for_load_state("networkidle", timeout=timeout_ms)
+            return True
+        except Exception:
+            return False
 
     def _timeout(self, key: str, fallback: int) -> int:
         return int(test_config.WAIT.get(key, fallback))
@@ -397,6 +566,7 @@ class Waiter:
         reason: str,
         detail: Optional[Dict[str, Any]] = None,
         error: str = "",
+        started_at: str = "",
     ) -> None:
         duration_ms = int((time.perf_counter() - start) * 1000)
         if self.report:
@@ -409,4 +579,11 @@ class Waiter:
                 detail=detail or {},
                 stage=getattr(self.report, "stage", ""),
                 error=error,
+                started_at=started_at or self._now_ts(),
+                ended_at=self._now_ts(),
+                url=getattr(self.page, "url", ""),
             )
+
+    @staticmethod
+    def _now_ts() -> str:
+        return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime())

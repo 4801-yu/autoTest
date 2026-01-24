@@ -55,20 +55,30 @@ class CreateStage(BaseStage):
         if not ok:
             raise AssertionError(f"提交失败: {msg}")
 
-        # 5) 等待与页面就绪（尽量不强依赖，保持旧逻辑容错）
+        # 5) 预算式等待（短路 + 任一满足）
         wait_cfg = test_config.WAIT
-        try:
-            base_test.waiter.dialog_gone(timeout_ms=wait_cfg.get("dialog_gone_timeout_ms", 8000))
-        except Exception:
-            pass
-        try:
-            base_test.waiter.table_ready(timeout_ms=wait_cfg.get("table_ready_timeout_ms", 12000))
-        except Exception:
-            pass
-        try:
-            base_test.waiter.loading_gone(timeout_ms=wait_cfg.get("loading_gone_timeout_ms", 8000))
-        except Exception:
-            pass
+        ok = base_test.waiter.wait_with_budget(
+            wait_cfg.get("submit_budget_ms", 10000),
+            checks=[
+                ("dialog_gone", base_test.waiter.try_dialog_gone, {"selector": "dialog"}),
+                ("table_ready", base_test.waiter.try_table_ready, {"selector": "table_root"}),
+                ("loading_gone", base_test.waiter.try_loading_gone, {"selector": "loading"}),
+            ],
+            fallback_checks=[
+                ("network_idle", lambda: base_test.waiter.try_network_idle(300), {"state": "networkidle"}),
+            ],
+            poll_ms=200,
+            fast_ms=wait_cfg.get("fast_timeout_ms", 1500),
+            reason="提交后等待页面就绪",
+            name="wait.create.after_submit",
+        )
+        if not ok:
+            raise ActionFailedError(
+                "提交后页面未在预算内就绪",
+                code="CREATE_WAIT_TIMEOUT",
+                context={"budget_ms": wait_cfg.get("submit_budget_ms", 10000)},
+                url=base_test.page.url,
+            )
 
         # 6) criteria 与表格定位（旧逻辑）
         criteria = self._pick_row_criteria(filled)

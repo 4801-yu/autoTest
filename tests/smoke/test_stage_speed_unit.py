@@ -16,6 +16,7 @@ from .stages.update_stage import UpdateStage
 class FakeWaiter:
     def __init__(self) -> None:
         self.calls: List[tuple[str, int]] = []
+        self.budgets: List[int] = []
 
     def dialog_ready(self, timeout_ms: int = 0) -> None:  # noqa: ARG002
         self.calls.append(("dialog_ready", timeout_ms))
@@ -31,6 +32,40 @@ class FakeWaiter:
 
     def refresh_complete(self, timeout_ms: int = 0) -> None:  # noqa: ARG002
         self.calls.append(("refresh_complete", timeout_ms))
+
+    def wait_with_budget(  # noqa: ANN001
+        self,
+        budget_ms: int,
+        *,
+        checks,
+        poll_ms: int = 200,  # noqa: ARG002
+        fast_ms: int | None = None,  # noqa: ARG002
+        fallback_checks=None,  # noqa: ANN001
+        reason: str = "",  # noqa: ARG002
+        name: str = "wait.with_budget",  # noqa: ARG002
+        detail=None,  # noqa: ANN001
+    ) -> bool:
+        self.budgets.append(budget_ms)
+        for _, fn, _ in checks:
+            if fn():
+                return True
+        if fallback_checks:
+            for _, fn, _ in fallback_checks:
+                if fn():
+                    return True
+        return False
+
+    def try_dialog_gone(self) -> bool:
+        return True
+
+    def try_table_ready(self) -> bool:
+        return True
+
+    def try_loading_gone(self) -> bool:
+        return True
+
+    def try_network_idle(self, timeout_ms: int = 0) -> bool:  # noqa: ARG002
+        return True
 
 
 class FakeTableUtils:
@@ -66,6 +101,9 @@ class FakeTableUtils:
 
     def toggle_row_checkbox(self, index: int, checked: bool = True) -> None:  # noqa: ARG002
         return None
+
+    def row_count(self) -> int:
+        return len(self.rows)
 
 
 class FakeDialogUtils:
@@ -180,13 +218,13 @@ def test_delete_stage_creates_when_empty_and_short_waits() -> None:
     assert base.table_utils.rows == []
 
     wait_cfg = test_config.WAIT
-    allowed = max(
-        wait_cfg.get("dialog_gone_timeout_ms", 8000),
-        wait_cfg.get("table_ready_timeout_ms", 12000),
-        wait_cfg.get("loading_gone_timeout_ms", 8000),
-        wait_cfg.get("notification_timeout_ms", 5000),
+    allowed_budget = max(
+        wait_cfg.get("submit_budget_ms", 10000),
+        wait_cfg.get("delete_budget_ms", 15000),
+        wait_cfg.get("delete_verify_timeout_ms", 12000),
     )
-    assert _max_wait_timeout(base.waiter) <= allowed
+    assert base.waiter.budgets
+    assert max(base.waiter.budgets) <= allowed_budget
 
 
 def test_update_stage_creates_when_empty_and_short_waits() -> None:
@@ -202,9 +240,9 @@ def test_update_stage_creates_when_empty_and_short_waits() -> None:
     assert base.table_utils.rows
 
     wait_cfg = test_config.WAIT
-    allowed = max(
-        wait_cfg.get("dialog_gone_timeout_ms", 8000),
-        wait_cfg.get("table_ready_timeout_ms", 12000),
-        wait_cfg.get("loading_gone_timeout_ms", 8000),
+    allowed_budget = max(
+        wait_cfg.get("submit_budget_ms", 10000),
+        wait_cfg.get("verification_budget_ms", 20000),
     )
-    assert _max_wait_timeout(base.waiter) <= allowed
+    assert base.waiter.budgets
+    assert max(base.waiter.budgets) <= allowed_budget

@@ -149,16 +149,21 @@ class Notification:
         def _any_success() -> bool:
             return any(check() for check in conditions)
 
-        try:
-            self.waiter.until(
-                _any_success,
-                timeout_ms=timeout_ms,
-                reason="等待成功反馈",
-                name="wait.notification.success",
-                detail={"keyword": keyword, "strategies": ["toast", "dialog_closed", "button_enabled", "table_ready"]},
-                fast_timeout_ms=test_config.WAIT.get("fast_timeout_ms", 1500),
-            )
-        except Exception as exc:
+        ok = self.waiter.wait_with_budget(
+            timeout_ms,
+            checks=[
+                ("toast_success", _has_success_toast, {"keyword": keyword}),
+                ("dialog_closed", _dialog_closed, None),
+                ("button_enabled", _buttons_enabled, None),
+                ("table_ready", _table_ready, None),
+            ],
+            poll_ms=200,
+            fast_ms=test_config.WAIT.get("fast_timeout_ms", 1500),
+            reason="等待成功反馈",
+            name="wait.notification.success",
+            detail={"keyword": keyword, "strategies": ["toast", "dialog_closed", "button_enabled", "table_ready"]},
+        )
+        if not ok:
             error = ActionFailedError(
                 f"未出现成功反馈: {keyword}",
                 code="NOTIFICATION_MISSING",
@@ -167,7 +172,7 @@ class Notification:
             )
             if self.report:
                 self.report.add_error(error)
-            raise error from exc
+            raise error
 
     def wait_error(self, timeout_ms: int = 5000) -> Optional[str]:
         """
