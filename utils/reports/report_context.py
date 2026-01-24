@@ -397,7 +397,7 @@ def get_report_context(item) -> ReportContext:
     if ctx is not None:
         return ctx
     work_id = get_work_id(item.config)
-    test_id = sanitize_filename(item.nodeid)
+    test_id = sanitize_filename(item.nodeid, max_length=120)
     artifacts_dir = settings.RESULTS_DIR / work_id / test_id
     ctx = ReportContext(
         work_id=work_id,

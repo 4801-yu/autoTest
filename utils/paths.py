@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import hashlib
 import re
 
 # 项目根目录（以 config/ 的上一级为根）
@@ -46,7 +47,7 @@ def ensure_dirs() -> None:
         d.mkdir(parents=True, exist_ok=True)
 
 
-def sanitize_filename(name: str, replacement: str = "_") -> str:
+def sanitize_filename(name: str, replacement: str = "_", max_length: int | None = None) -> str:
     """
     清理文件名，兼容 Windows 非法字符。
     """
@@ -54,4 +55,8 @@ def sanitize_filename(name: str, replacement: str = "_") -> str:
         return "unnamed"
     safe = re.sub(r'[<>:"/\\\\|?*]+', replacement, name)
     safe = safe.strip().strip(".")
+    if max_length and len(safe) > max_length:
+        digest = hashlib.sha1(safe.encode("utf-8")).hexdigest()[:8]
+        keep = max(1, max_length - len(digest) - 1)
+        safe = f"{safe[:keep]}_{digest}"
     return safe or "unnamed"
