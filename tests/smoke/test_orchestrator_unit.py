@@ -35,6 +35,12 @@ class FakeWaiter:
     def page_ready(self, timeout_ms: int = 0) -> None:  # noqa: ARG002
         return None
 
+    def table_ready(self, timeout_ms: int = 0) -> None:  # noqa: ARG002
+        return None
+
+    def dialog_ready(self, timeout_ms: int = 0):  # noqa: ANN001, ARG002
+        return None
+
     def loading_gone(self, timeout_ms: int = 0) -> None:  # noqa: ARG002
         return None
 
@@ -61,12 +67,26 @@ class FakeTableUtils:
             return list(self._rows)
         return list(self._rows)[:limit]
 
-    def find_row(self, match: Dict[str, Any], *, contains: bool = False, limit: int | None = None):  # noqa: ARG002
-        if not match:
+    def find_row(  # noqa: ARG002
+        self,
+        criteria: Dict[str, Any],
+        *,
+        contains: bool = False,
+        limit: int | None = None,
+        timeout_ms: int = 0,
+        poll_interval_ms: int = 0,
+    ):
+        if not criteria:
             return None
-        return 0 if self._rows else None
+        rows = self.get_rows(limit=limit)
+        if not rows:
+            return None
+        return 0, rows[0]
 
     def click_row_action(self, index: int, action_text: str) -> None:  # noqa: ARG002
+        return None
+
+    def toggle_row_checkbox(self, index: int, checked: bool = True) -> None:  # noqa: ARG002
         return None
 
     def select_row_checkbox(self, index: int) -> None:  # noqa: ARG002

@@ -63,20 +63,22 @@ class VerificationStage(BaseStage):
         if changes:
             return dict(changes)
         update_result = self.context.stage_results.get("update", {}).get("result", {})
-        return dict(update_result.get("changes") or {})
+        return dict(update_result.get("changes_map") or update_result.get("changes") or {})
 
     def _assert_has_row(self, criteria: Dict[str, str]) -> Tuple[int, Dict[str, Any]]:
         table = self.context.base_test.table_utils
-        row_index = table.find_row(criteria, contains=True, limit=50)
-        if row_index is None:
+        row_match = table.find_row(criteria, contains=True, limit=50, timeout_ms=8000)
+        if row_match is None:
             raise AssertionFailedError(
                 "表格未找到目标行",
                 code="VERIFY_ROW_NOT_FOUND",
                 context={"criteria": criteria},
                 url=self.context.base_test.page.url,
             )
+        row_index, row_snapshot = row_match
         rows = table.get_rows(limit=row_index + 1)
-        row_snapshot = rows[row_index] if row_index < len(rows) else {}
+        if row_index < len(rows):
+            row_snapshot = rows[row_index]
         return row_index, row_snapshot
 
     def _assert_row_values(self, row: Dict[str, Any], expected: Dict[str, Any]) -> None:
@@ -96,7 +98,7 @@ class VerificationStage(BaseStage):
 
     def _assert_row_not_exists(self, criteria: Dict[str, str]) -> None:
         table = self.context.base_test.table_utils
-        if table.find_row(criteria, contains=True, limit=50) is not None:
+        if table.find_row(criteria, contains=True, limit=50, timeout_ms=5000) is not None:
             raise AssertionFailedError(
                 "表格仍存在目标行",
                 code="VERIFY_ROW_STILL_EXISTS",

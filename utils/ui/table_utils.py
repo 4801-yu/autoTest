@@ -30,12 +30,13 @@
 """
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Union
 
 from playwright.sync_api import Locator, Page
 
-from utils.helpers import AssertionFailedError, ElementNotFoundError
+from utils.helpers import ActionFailedError, AssertionFailedError, ElementNotFoundError
 from utils.logger import get_logger
 from utils.reports.report_context import ReportContext
 from utils.element.element_finder import ElementFinder
@@ -187,16 +188,58 @@ class TableUtils:
         rows = self.get_rows(limit=1)
         return rows[0] if rows else {}
 
-    def find_row(self, match: Dict[str, Any], *, contains: bool = False, limit: Optional[int] = None) -> Optional[int]:
-        """根据列名匹配行（支持 contains 匹配）。"""
-        rows = self.get_rows(limit=limit)
-        for idx, row in enumerate(rows):
-            if self._row_matches(row, match, contains=contains):
-                if self.report:
-                    self.report.add_step("table.find_row", {"match": match, "index": idx, "contains": contains})
-                return idx
+    def find_row(
+        self,
+        criteria: Dict[str, Any],
+        *,
+        contains: bool = False,
+        limit: Optional[int] = 50,
+        timeout_ms: int = 5000,
+        poll_interval_ms: int = 250,
+    ) -> Optional[tuple[int, Dict[str, Any]]]:
+        """
+        根据列名匹配行并返回 (row_index, row_dict)。
+
+        兼容旧调用方式：
+            - 仍支持 contains/limit 参数
+            - 未命中时返回 None
+        """
+        if not isinstance(criteria, dict) or not criteria:
+            return None
+
+        timeout_ms = max(timeout_ms, 0)
+        deadline = time.time() + (timeout_ms / 1000 if timeout_ms else 0)
+        last_rows: List[Dict[str, Any]] = []
+
+        while True:
+            try:
+                self.waiter.table_ready(timeout_ms=min(1500, max(timeout_ms, 0) or 1500))
+            except Exception:
+                # 某些页面没有明显 table_ready 信号，继续尝试读取
+                pass
+
+            last_rows = self.get_rows(limit=limit)
+            for idx, row in enumerate(last_rows):
+                if self._row_matches(row, criteria, contains=contains):
+                    if self.report:
+                        self.report.add_step(
+                            "table.find_row",
+                            {"criteria": criteria, "index": idx, "contains": contains, "hit": row},
+                        )
+                    return idx, row
+
+            if timeout_ms == 0 or time.time() >= deadline:
+                break
+
+            remaining_ms = max(int((deadline - time.time()) * 1000), 0)
+            sleep_ms = min(max(poll_interval_ms, 50), remaining_ms) if remaining_ms else poll_interval_ms
+            time.sleep(max(sleep_ms, 0) / 1000)
+
         if self.report:
-            self.report.add_step("table.find_row", {"match": match, "index": None, "contains": contains})
+            self.report.add_step(
+                "table.find_row",
+                {"criteria": criteria, "index": None, "contains": contains, "rows_scanned": len(last_rows)},
+            )
         return None
 
     def click_row(self, index: int) -> None:
@@ -216,55 +259,94 @@ class TableUtils:
         self.click_row_action(index, action_text)
 
     def click_row_action(self, index: int, action_text: str) -> None:
-        """点击行内按钮（支持 contains 匹配）。"""
+        """点击行内按钮（仅做定位与点击）。"""
         row = self._body_rows().nth(index)
         if row.count() == 0:
-            raise ElementNotFoundError(
+            raise ActionFailedError(
                 f"未找到表格行: {index}",
                 code="TABLE_ROW_NOT_FOUND",
-                context={"index": index},
-                url=self.page.url,
-            )
-
-        exact = row.locator(
-            f"xpath=.//button[.//span[normalize-space()='{action_text}'] or normalize-space()='{action_text}']"
-        )
-        candidates = exact
-        if candidates.count() == 0:
-            candidates = row.locator(
-                "xpath=.//button["
-                f"contains(normalize-space(),'{action_text}') "
-                f"or .//span[contains(normalize-space(),'{action_text}')]]"
-            )
-
-        if candidates.count() == 0:
-            raise ElementNotFoundError(
-                f"未找到行内按钮: {action_text}",
-                code="ROW_ACTION_NOT_FOUND",
                 context={"index": index, "action_text": action_text},
                 url=self.page.url,
             )
-        candidates.first.click()
 
-    def select_row_checkbox(self, index: int) -> None:
-        """勾选行复选框（用于批量删除等）。"""
+        action_text = (action_text or "").strip()
+        selectors = [
+            (
+                "xpath=.//*[self::button or self::a or self::span]"
+                f"[normalize-space()='{action_text}' or .//span[normalize-space()='{action_text}']]"
+            ),
+            (
+                "xpath=.//*[self::button or self::a or self::span]"
+                f"[contains(normalize-space(),'{action_text}') "
+                f"or .//span[contains(normalize-space(),'{action_text}')]]"
+            ),
+            f"[aria-label*='{action_text}'], [title*='{action_text}']",
+        ]
+
+        last_error: Exception | None = None
+        for selector in selectors:
+            candidates = row.locator(selector)
+            if candidates.count() == 0:
+                continue
+            try:
+                candidates.first.click(timeout=3000)
+                return
+            except Exception as exc:  # noqa: BLE001 - 保留最后错误用于诊断
+                last_error = exc
+                continue
+
+        raise ActionFailedError(
+            f"未找到行内按钮: {action_text}",
+            code="ROW_ACTION_NOT_FOUND",
+            context={"index": index, "action_text": action_text, "error": str(last_error) if last_error else ""},
+            url=self.page.url,
+        )
+
+    def toggle_row_checkbox(self, index: int, checked: bool = True) -> None:
+        """切换行复选框到目标状态（用于批量删除等）。"""
         row = self._body_rows().nth(index)
         if row.count() == 0:
-            raise ElementNotFoundError(
+            raise ActionFailedError(
                 f"未找到表格行: {index}",
                 code="TABLE_ROW_NOT_FOUND",
-                context={"index": index},
+                context={"index": index, "checked": checked},
                 url=self.page.url,
             )
-        checkbox = row.locator("input[type='checkbox'], [role='checkbox']")
-        if checkbox.count() == 0:
-            raise ElementNotFoundError(
+
+        candidates = row.locator(
+            "input[type='checkbox'], .el-checkbox__original, .ant-checkbox-input, [role='checkbox']"
+        )
+        if candidates.count() == 0:
+            raise ActionFailedError(
                 "未找到行复选框",
                 code="ROW_CHECKBOX_NOT_FOUND",
-                context={"index": index},
+                context={"index": index, "checked": checked},
                 url=self.page.url,
             )
-        checkbox.first.click()
+
+        target = candidates.first
+        current: bool | None = None
+        try:
+            current = target.is_checked()
+        except Exception:
+            aria_checked = (target.get_attribute("aria-checked") or "").lower()
+            if aria_checked in {"true", "false"}:
+                current = aria_checked == "true"
+
+        if current is None or current != checked:
+            try:
+                target.click(timeout=3000)
+            except Exception as exc:  # noqa: BLE001
+                raise ActionFailedError(
+                    "切换行复选框失败",
+                    code="ROW_CHECKBOX_TOGGLE_FAILED",
+                    context={"index": index, "checked": checked, "error": str(exc)},
+                    url=self.page.url,
+                ) from exc
+
+    def select_row_checkbox(self, index: int) -> None:
+        """勾选行复选框（兼容旧接口）。"""
+        self.toggle_row_checkbox(index, checked=True)
 
     def assert_row_equals(self, index: int, expected: Dict[str, Any]) -> None:
         """断言行数据与期望一致。"""

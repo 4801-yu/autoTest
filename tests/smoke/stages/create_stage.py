@@ -158,13 +158,16 @@ class CreateStage(BaseStage):
 
     def _find_created_row(self, criteria: Dict[str, str]) -> Tuple[int | None, Dict[str, Any]]:
         table = self.context.base_test.table_utils
-        row_index = table.find_row(criteria)
-        if row_index is None:
-            row_index = table.find_row(criteria, contains=True, limit=50)
-        if row_index is None:
+        row_match = table.find_row(criteria, timeout_ms=6000)
+        if row_match is None:
+            row_match = table.find_row(criteria, contains=True, limit=50, timeout_ms=8000)
+        if row_match is None:
             return None, {}
+        row_index, row_snapshot = row_match
         rows = table.get_rows(limit=row_index + 1)
-        return row_index, rows[row_index] if row_index < len(rows) else {}
+        if row_index < len(rows):
+            row_snapshot = rows[row_index]
+        return row_index, row_snapshot
 
     def _primary_keys_from_data(self, filled_data: Dict[str, Any], criteria: Dict[str, str]) -> List[Dict[str, str]]:
         keys: List[Dict[str, str]] = []

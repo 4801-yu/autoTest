@@ -52,9 +52,11 @@ class TableAsserts:
         # 优先使用 TableUtils.find_row（如果存在）
         find_row = getattr(self.table_utils, "find_row", None)
         if callable(find_row):
-            row = find_row(criteria, timeout_ms=timeout_ms)
-            if row:
-                return row
+            row_match = find_row(criteria, contains=True, timeout_ms=timeout_ms)
+            if row_match:
+                if isinstance(row_match, tuple):
+                    return row_match[1]
+                return row_match
 
         # fallback：扫描 rows
         rows = self.table_utils.get_rows()
