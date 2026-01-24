@@ -6,6 +6,8 @@ import html
 import json
 from pathlib import Path
 
+from utils.paths import decode_u_escapes
+
 
 def _fmt(data: Any) -> str:
     return json.dumps(data, ensure_ascii=False, indent=2)
@@ -45,6 +47,52 @@ def _stage_table(stage_records: Iterable[Dict[str, Any]]) -> str:
     )
 
 
+def _artifact_caption(artifact: Dict[str, Any]) -> str:
+    path = str(artifact.get("path", "") or "")
+    base = Path(path).name if path else ""
+    friendly_base = decode_u_escapes(base)
+    label = artifact.get("label") or friendly_base
+    return decode_u_escapes(str(label or friendly_base or "artifact"))
+
+
+def _artifact_grid(artifacts: List[Dict[str, Any]]) -> str:
+    if not artifacts:
+        return "<div class='smoke-empty'>No artifacts</div>"
+
+    cards: List[str] = []
+    for artifact in artifacts:
+        path = str(artifact.get("path", "") or "")
+        kind = str(artifact.get("kind", "artifact") or "artifact")
+        base = Path(path).name if path else ""
+        friendly_name = decode_u_escapes(base)
+        caption = _artifact_caption(artifact)
+
+        link = html.escape(path)
+        title = html.escape(f"{caption} ({friendly_name})".strip())
+        caption_html = html.escape(caption)
+        file_html = html.escape(friendly_name)
+        kind_html = html.escape(kind)
+
+        if kind in {"screenshot", "failure_screenshot"} and path.lower().endswith((".png", ".jpg", ".jpeg", ".webp")):
+            body = (
+                f"<a href='{link}' target='_blank' title='{title}'>"
+                f"<img src='{link}' alt='{title}' class='smoke-artifact-thumb' />"
+                "</a>"
+            )
+        else:
+            body = f"<a href='{link}' target='_blank'>{file_html or html.escape(path)}</a>" if path else ""
+
+        cards.append(
+            "<div class='smoke-artifact-card'>"
+            f"<div class='smoke-artifact-body'>{body}</div>"
+            f"<div class='smoke-artifact-caption'>{caption_html}</div>"
+            f"<div class='smoke-artifact-meta'>{kind_html} · {file_html}</div>"
+            "</div>"
+        )
+
+    return "<div class='smoke-artifact-grid'>" + "".join(cards) + "</div>"
+
+
 @dataclass
 class ReportBuilder:
     """将 ReportContext 渲染为 pytest-html 可嵌入的详情块。"""
@@ -59,6 +107,8 @@ class ReportBuilder:
             "final_status": ctx.final_status,
         }
 
+        artifacts_section = _artifact_grid(ctx.artifacts)
+
         sections = [
             _details("Metadata", _fmt(metadata), open_by_default=True),
             _details("Capabilities", _fmt(ctx.capabilities)),
@@ -67,7 +117,8 @@ class ReportBuilder:
             _details("Stage Records", _fmt(ctx.stage_records)),
             _details("Stage Table", _stage_table(ctx.stage_records), raw_html=True),
             _details("Steps", _fmt(ctx.steps)),
-            _details("Artifacts", _fmt(ctx.artifacts)),
+            _details("Artifacts", artifacts_section, raw_html=True, open_by_default=True),
+            _details("Artifacts (JSON)", _fmt(ctx.artifacts)),
         ]
 
         if ctx.warnings:

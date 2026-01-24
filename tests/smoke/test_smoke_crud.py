@@ -44,6 +44,7 @@ class TestSmokeCrud(BaseTest):
 
         display_name = " > ".join(spec.menu_path)
         report_ctx.set_display_name(display_name)
+        report_ctx.set_action(action)
 
         event_bus = EventBus()
         AutoReporter(report_ctx).connect(event_bus)

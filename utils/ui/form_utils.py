@@ -124,6 +124,17 @@ class BaseControlAdapter:
             return True
         return value == "__AUTO_FIRST__"
 
+    def _should_auto_next(self, value: Any) -> bool:
+        return isinstance(value, str) and value.strip() == "__AUTO_NEXT__"
+
+    @staticmethod
+    def _normalize_text(value: Any) -> str:
+        if value is None:
+            return ""
+        text = " ".join(str(value).split()).strip()
+        text = re.sub(r"[/.]", "-", text)
+        return text
+
     def _latest_visible_panel(self, page: Page, selector: str, *, panel_type: str) -> Locator:
         """
         获取最新打开的可见下拉面板。
@@ -182,6 +193,7 @@ class SelectAdapter(BaseControlAdapter):
         return content.locator(".el-select, .ant-select").count() > 0
 
     def fill(self, content: Locator, value: Any) -> Any:
+        current_value = self._normalize_text(self.get(content))
         trigger = content.locator(".el-select, .ant-select").first
         trigger.click()
         panel = self._latest_visible_panel(
@@ -189,6 +201,12 @@ class SelectAdapter(BaseControlAdapter):
             self.probe.select_dropdown_selector(),
             panel_type="select",
         )
+        if self._should_auto_next(value):
+            option = self._next_select_option(panel, current_value)
+            option.click()
+            selected = (option.text_content() or "").strip()
+            self._report_step("form.select.auto_next", {"current": current_value, "selected": selected})
+            return selected
         if self._should_auto_first(value):
             option = self._first_select_option(panel)
             if option is None:
@@ -249,6 +267,38 @@ class SelectAdapter(BaseControlAdapter):
                 return option
         return None
 
+    def _next_select_option(self, panel: Locator, current_value: str) -> Locator:
+        self.waiter.until(
+            lambda: panel.locator(
+                ".el-select-dropdown__item, .ant-select-item-option"
+            ).count()
+            > 0,
+            timeout_ms=8000,
+            reason="等待下拉选项加载",
+        )
+        current_norm = self._normalize_text(current_value)
+        fallback = self._first_select_option(panel)
+        options = panel.locator(".el-select-dropdown__item:not(.is-disabled)")
+        for idx in range(options.count()):
+            option = options.nth(idx)
+            text = self._normalize_text(option.text_content())
+            if text and text != current_norm:
+                return option
+        options = panel.locator(".ant-select-item-option:not(.ant-select-item-option-disabled)")
+        for idx in range(options.count()):
+            option = options.nth(idx)
+            text = self._normalize_text(option.text_content())
+            if text and text != current_norm:
+                return option
+        if fallback is not None:
+            return fallback
+        raise ElementNotFoundError(
+            "未找到可用下拉选项",
+            code="SELECT_OPTION_NOT_FOUND",
+            context={"current": current_value, "mode": "auto_next"},
+            url=panel.page.url,
+        )
+
 
 class DatePickerAdapter(BaseControlAdapter):
     """日期控件适配器：el-date-editor。"""
@@ -279,6 +329,7 @@ class DictSelectAdapter(BaseControlAdapter):
         return content.locator(".el-cascader").count() > 0
 
     def fill(self, content: Locator, value: Any) -> Any:
+        current_value = self._normalize_text(self.get(content))
         trigger = content.locator(".el-cascader").first
         trigger.click()
         panel = self._latest_visible_panel(
@@ -286,6 +337,12 @@ class DictSelectAdapter(BaseControlAdapter):
             ".el-cascader__dropdown:visible, .el-cascader-panel:visible",
             panel_type="cascader",
         )
+        if self._should_auto_next(value):
+            option = self._next_cascader_option(panel, current_value)
+            option.click()
+            selected = (option.text_content() or "").strip()
+            self._report_step("form.cascader.auto_next", {"current": current_value, "selected": selected})
+            return selected
         if self._should_auto_first(value):
             option = self._first_cascader_option(panel)
             if option is None:
@@ -331,6 +388,32 @@ class DictSelectAdapter(BaseControlAdapter):
             if text:
                 return option
         return None
+
+    def _next_cascader_option(self, panel: Locator, current_value: str) -> Locator:
+        self.waiter.until(
+            lambda: panel.locator("li").count() > 0,
+            timeout_ms=8000,
+            reason="等待级联选项加载",
+        )
+        current_norm = self._normalize_text(current_value)
+        fallback = self._first_cascader_option(panel)
+        options = panel.locator("li")
+        for idx in range(options.count()):
+            option = options.nth(idx)
+            class_name = (option.get_attribute("class") or "").lower()
+            if "is-disabled" in class_name or "disabled" in class_name:
+                continue
+            text = self._normalize_text(option.text_content())
+            if text and text != current_norm:
+                return option
+        if fallback is not None:
+            return fallback
+        raise ElementNotFoundError(
+            "未找到可用级联选项",
+            code="CASCADER_OPTION_NOT_FOUND",
+            context={"current": current_value, "mode": "auto_next"},
+            url=panel.page.url,
+        )
 
 
 class JsonInputAdapter(BaseControlAdapter):
@@ -424,6 +507,32 @@ class RadioAdapter(BaseControlAdapter):
             - 选项文本存在空格/换行导致匹配失败
             - content 作用域错误导致误选
         """
+        if self._should_auto_next(value):
+            current_value = self._normalize_text(self.get(content))
+            options = self._option_locators(content)
+            if options.count() == 0:
+                error = ActionFailedError(
+                    "未找到单选项",
+                    code="RADIO_OPTION_NOT_FOUND",
+                    context={"value": value, "control_type": self.control_type.value},
+                    url=content.page.url,
+                )
+                if self.report:
+                    self.report.add_error(error)
+                raise error
+            fallback = options.first
+            for idx in range(options.count()):
+                option = options.nth(idx)
+                text = self._normalize_text(self._option_text(option))
+                if text and text != current_value:
+                    option.click()
+                    self._report_step("form.radio.auto_next", {"current": current_value, "value": text})
+                    return text
+            fallback_text = self._option_text(fallback)
+            fallback.click()
+            self._report_step("form.radio.auto_next", {"current": current_value, "value": fallback_text, "fallback": True})
+            return fallback_text
+
         if self._should_auto_first(value):
             options = self._option_locators(content)
             if options.count() == 0:
@@ -629,6 +738,35 @@ class CheckboxAdapter(BaseControlAdapter):
             - 选项文本与传入值不一致
             - 选项被禁用无法点击
         """
+        if self._should_auto_next(value):
+            options = self._option_map(content)
+            if not options:
+                error = ActionFailedError(
+                    "未找到多选项",
+                    code="CHECKBOX_OPTION_NOT_FOUND",
+                    context={"missing": [], "available": []},
+                    url=content.page.url,
+                )
+                if self.report:
+                    self.report.add_error(error)
+                raise error
+            current = self.get(content)
+            current_values = current if isinstance(current, list) else ([current] if current else [])
+            current_set = {self._normalize_text(val) for val in current_values if self._normalize_text(val)}
+            for label, loc in options.items():
+                norm_label = self._normalize_text(label)
+                if norm_label not in current_set:
+                    loc.click()
+                    selected = self.get(content)
+                    self._report_step("form.checkbox.auto_next", {"current": list(current_set)[:5], "selected": selected})
+                    return selected if isinstance(selected, list) else [selected]
+            # 所有项均已勾选时，取消首项以保证发生变化。
+            first_label, first_loc = next(iter(options.items()))
+            first_loc.click()
+            selected = self.get(content)
+            self._report_step("form.checkbox.auto_next", {"current": list(current_set)[:5], "selected": selected, "fallback": True})
+            return selected if isinstance(selected, list) else [selected]
+
         if self._should_auto_first(value):
             options = self._option_map(content)
             if not options:
@@ -1308,6 +1446,7 @@ class TreeSelectAdapter(BaseControlAdapter):
             - 面板未展开导致节点不可见
             - 搜索未命中导致节点不可见
         """
+        current_value = self._normalize_text(self.get(content))
         if self._should_auto_first(value):
             trigger = content.locator(".el-tree-select, .el-select, .ant-select").first
             trigger.click()
@@ -1330,6 +1469,20 @@ class TreeSelectAdapter(BaseControlAdapter):
             node.click()
             selected = (node.text_content() or "").strip()
             self._report_step("form.tree_select.auto_first", {"value": selected})
+            return selected
+
+        if self._should_auto_next(value):
+            trigger = content.locator(".el-tree-select, .el-select, .ant-select").first
+            trigger.click()
+            panel = self._latest_visible_panel(
+                content.page,
+                self.probe.tree_dropdown_selector(),
+                panel_type="tree_select",
+            )
+            node = self._next_tree_node(panel, current_value)
+            node.click()
+            selected = (node.text_content() or "").strip()
+            self._report_step("form.tree_select.auto_next", {"current": current_value, "selected": selected})
             return selected
 
         value_text = str(value).strip()
@@ -1456,6 +1609,32 @@ class TreeSelectAdapter(BaseControlAdapter):
                 return node
         return None
 
+    def _next_tree_node(self, panel: Locator, current_value: str) -> Locator:
+        self.waiter.until(
+            lambda: panel.locator(".el-tree-node__label, .ant-tree-title").count() > 0,
+            timeout_ms=8000,
+            reason="等待树节点加载",
+        )
+        current_norm = self._normalize_text(current_value)
+        fallback = self._first_tree_node(panel)
+        nodes = panel.locator(".el-tree-node__label, .ant-tree-title")
+        for idx in range(nodes.count()):
+            node = nodes.nth(idx)
+            text = self._normalize_text(node.text_content())
+            if text and text != current_norm:
+                return node
+        if fallback is not None:
+            return fallback
+        error = ActionFailedError(
+            "未找到可用树节点",
+            code="TREE_NODE_NOT_FOUND",
+            context={"current": current_value, "mode": "auto_next"},
+            url=panel.page.url,
+        )
+        if self.report:
+            self.report.add_error(error)
+        raise error
+
     def _expand_node_if_needed(self, node: Locator) -> None:
         expand_icon = node.locator(
             "xpath=ancestor::*[contains(@class,'el-tree-node') or contains(@class,'ant-tree-node')][1]"
@@ -1539,6 +1718,7 @@ class RemoteSelectAdapter(BaseControlAdapter):
             - 远程接口未返回数据
             - 目标项不在当前视口需滚动
         """
+        current_value = self._normalize_text(self.get(content))
         trigger = content.locator(".el-select, .ant-select").first
         trigger.click()
         panel = self._latest_visible_panel(
@@ -1546,6 +1726,17 @@ class RemoteSelectAdapter(BaseControlAdapter):
             self.probe.select_dropdown_selector(),
             panel_type="remote_select",
         )
+        if self._should_auto_next(value):
+            self.waiter.until(
+                lambda: panel.locator(self.probe.select_option_selector()).count() > 0,
+                timeout_ms=8000,
+                reason="等待远程选项加载",
+            )
+            option = self._next_remote_option(panel, current_value)
+            option.click()
+            selected = (option.text_content() or "").strip()
+            self._report_step("form.remote_select.auto_next", {"current": current_value, "selected": selected})
+            return selected
         if self._should_auto_first(value):
             self.waiter.until(
                 lambda: panel.locator(self.probe.select_option_selector()).count() > 0,
@@ -1698,6 +1889,33 @@ class RemoteSelectAdapter(BaseControlAdapter):
             if (option.text_content() or "").strip():
                 return option
         return None
+
+    def _next_remote_option(self, panel: Locator, current_value: str) -> Locator:
+        current_norm = self._normalize_text(current_value)
+        fallback = self._first_remote_option(panel)
+        options = panel.locator(".el-select-dropdown__item:not(.is-disabled)")
+        for idx in range(options.count()):
+            option = options.nth(idx)
+            text = self._normalize_text(option.text_content())
+            if text and text != current_norm:
+                return option
+        options = panel.locator(".ant-select-item-option:not(.ant-select-item-option-disabled)")
+        for idx in range(options.count()):
+            option = options.nth(idx)
+            text = self._normalize_text(option.text_content())
+            if text and text != current_norm:
+                return option
+        if fallback is not None:
+            return fallback
+        error = ActionFailedError(
+            "远程选项未找到",
+            code="REMOTE_SELECT_OPTION_NOT_FOUND",
+            context={"current": current_value, "mode": "auto_next"},
+            url=panel.page.url,
+        )
+        if self.report:
+            self.report.add_error(error)
+        raise error
 
 
 class FormUtils:

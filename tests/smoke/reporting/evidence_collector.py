@@ -3,9 +3,11 @@ from __future__ import annotations
 from typing import Any, Dict
 import time
 
-from utils.paths import sanitize_filename
+from utils.logger import get_logger
 
 from ..events.event_types import Event, EventType
+
+logger = get_logger("EvidenceCollector")
 
 
 class EvidenceCollector:
@@ -37,15 +39,18 @@ class EvidenceCollector:
         if not self.enabled:
             return
         try:
-            self.report_ctx.ensure_artifacts_dir()
             ts = time.strftime("%Y%m%d_%H%M%S")
-            safe = sanitize_filename(label)[:80]
-            path = self.report_ctx.artifacts_dir / f"{safe}_{ts}.png"
+            path = self.report_ctx.artifact_filename(label=label, ext="png", timestamp=ts)
+            self.report_ctx.ensure_artifacts_dir()
             self.base_test.page.screenshot(path=str(path), full_page=True)
             artifact = {"path": str(path), "kind": kind, "label": label, "meta": meta or {}}
             self.event_bus.emit(Event(type=EventType.ARTIFACT_CREATED, data={"artifacts": artifact}, stage="evidence", source=self.__class__.__name__))
-        except Exception:
+        except Exception as exc:
             # 证据收集失败不影响主流程
+            try:
+                self.report_ctx.add_warning({"message": "evidence capture failed", "context": {"label": label, "error": str(exc)}})
+            except Exception:
+                logger.warning("evidence capture failed: %s", exc)
             return
 
 

@@ -46,12 +46,52 @@ def ensure_dirs() -> None:
         d.mkdir(parents=True, exist_ok=True)
 
 
-def sanitize_filename(name: str, replacement: str = "_") -> str:
+def sanitize_filename(
+    name: str,
+    replacement: str = "_",
+    max_len: int = 120,
+    *,
+    max_length: int | None = None,
+) -> str:
     """
-    清理文件名，兼容 Windows 非法字符。
+    清理文件名（保留中文），兼容 Windows 非法字符并限制长度。
     """
+    if max_length is not None:
+        max_len = max_length
+    max_len = max(1, int(max_len or 120))
+
     if not name:
         return "unnamed"
-    safe = re.sub(r'[<>:"/\\\\|?*]+', replacement, name)
-    safe = safe.strip().strip(".")
-    return safe or "unnamed"
+
+    text = str(name)
+    rep = replacement or "_"
+    # 控制字符 -> replacement
+    text = re.sub(r"[\x00-\x1f\x7f]+", rep, text)
+    # Windows 非法字符 -> replacement
+    text = re.sub(r'[<>:"/\\\\|?*]+', rep, text)
+    # 折叠空白与常见分隔符，保留中文
+    text = re.sub(r"\s+", rep, text)
+    text = re.sub(rf"{re.escape(rep)}+", rep, text)
+    text = re.sub(rf"[{re.escape(rep)}\\-]{{2,}}", rep, text)
+    text = text.strip(f" ._-{rep}")
+
+    if len(text) > max_len:
+        text = text[:max_len].rstrip(" ._-")
+
+    return text or "unnamed"
+
+
+def decode_u_escapes(s: str) -> str:
+    """
+    将形如 _uXXXX 的序列反解码为对应 Unicode 字符。
+    """
+    if not s:
+        return ""
+
+    def _replace(match: re.Match[str]) -> str:
+        try:
+            return chr(int(match.group(1), 16))
+        except Exception:
+            return match.group(0)
+
+    return re.sub(r"_u([0-9a-fA-F]{4})", _replace, str(s))

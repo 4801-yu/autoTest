@@ -35,6 +35,12 @@ class FakeWaiter:
     def page_ready(self, timeout_ms: int = 0) -> None:  # noqa: ARG002
         return None
 
+    def table_ready(self, timeout_ms: int = 0) -> None:  # noqa: ARG002
+        return None
+
+    def dialog_ready(self, timeout_ms: int = 0):  # noqa: ANN001, ARG002
+        return None
+
     def loading_gone(self, timeout_ms: int = 0) -> None:  # noqa: ARG002
         return None
 
@@ -47,9 +53,7 @@ class FakeQueryPanel:
         return [{"label": "名称", "control_type": "input"}]
 
     def fill_and_assert(self, query_fields, *, table=None, **kwargs):  # noqa: ANN001, ARG002
-        return [
-            {"field": "名称", "picked_value": "demo", "passed": True, "rows_checked": 1, "error": ""}
-        ]
+        return [{"field": "名称", "picked_value": "demo", "passed": True, "rows_checked": 1, "error": ""}]
 
 
 class FakeTableUtils:
@@ -61,12 +65,26 @@ class FakeTableUtils:
             return list(self._rows)
         return list(self._rows)[:limit]
 
-    def find_row(self, match: Dict[str, Any], *, contains: bool = False, limit: int | None = None):  # noqa: ARG002
-        if not match:
+    def find_row(  # noqa: ARG002
+        self,
+        criteria: Dict[str, Any],
+        *,
+        contains: bool = False,
+        limit: int | None = None,
+        timeout_ms: int = 0,
+        poll_interval_ms: int = 0,
+    ):
+        if not criteria:
             return None
-        return 0 if self._rows else None
+        rows = self.get_rows(limit=limit)
+        if not rows:
+            return None
+        return 0, rows[0]
 
     def click_row_action(self, index: int, action_text: str) -> None:  # noqa: ARG002
+        return None
+
+    def toggle_row_checkbox(self, index: int, checked: bool = True) -> None:  # noqa: ARG002
         return None
 
     def select_row_checkbox(self, index: int) -> None:  # noqa: ARG002
@@ -131,7 +149,10 @@ def test_orchestrator_query_pipeline_passes() -> None:
     result = orchestrator.execute(_spec(["查询"]), "查询", soft_fail=False)
 
     assert result["final_status"] == "PASSED"
+    # query stage 应该存在（说明通过 gate 并进入 action stages）
     assert "query" in result["stage_results"]
+    # capability stage 也应存在
+    assert "capability" in result["stage_results"]
 
 
 def test_orchestrator_soft_fail_on_missing_capability() -> None:
@@ -142,3 +163,7 @@ def test_orchestrator_soft_fail_on_missing_capability() -> None:
 
     assert result["final_status"] == "SOFT_FAIL"
     assert result["errors"]
+
+    # 关键：缺 capability 时不应该继续执行 query stage
+    assert "capability" in result["stage_results"]
+    assert "query" not in result["stage_results"]
