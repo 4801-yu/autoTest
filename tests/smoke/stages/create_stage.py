@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
+from config.test_config import test_config
 from utils.helpers import ActionFailedError, AssertionFailedError
 from utils.ui.form_utils import ControlType, FieldMeta
 
@@ -55,20 +56,17 @@ class CreateStage(BaseStage):
             raise AssertionError(f"提交失败: {msg}")
 
         # 5) 等待与页面就绪（尽量不强依赖，保持旧逻辑容错）
+        wait_cfg = test_config.WAIT
         try:
-            base_test.waiter.refresh_complete(timeout_ms=20000)
+            base_test.waiter.dialog_gone(timeout_ms=wait_cfg.get("dialog_gone_timeout_ms", 8000))
         except Exception:
             pass
         try:
-            base_test.waiter.page_ready(timeout_ms=15000)
+            base_test.waiter.table_ready(timeout_ms=wait_cfg.get("table_ready_timeout_ms", 12000))
         except Exception:
             pass
         try:
-            base_test.waiter.loading_gone(timeout_ms=12000)
-        except Exception:
-            pass
-        try:
-            base_test.waiter.table_ready(timeout_ms=12000)
+            base_test.waiter.loading_gone(timeout_ms=wait_cfg.get("loading_gone_timeout_ms", 8000))
         except Exception:
             pass
 
@@ -112,7 +110,12 @@ class CreateStage(BaseStage):
         return crit
 
     def _assert_row_exists(self, criteria: Dict[str, str]) -> int:
-        idx = self.context.base_test.table_utils.find_row(criteria)
+        idx = self.context.base_test.table_utils.find_row(
+            criteria,
+            contains=True,
+            timeout_ms=test_config.WAIT.get("find_row_timeout_ms", 8000),
+            limit=test_config.WAIT.get("find_row_limit", 20),
+        )
         if idx is None:
             raise AssertionFailedError(
                 f"新增后未在表格找到行: {criteria}",

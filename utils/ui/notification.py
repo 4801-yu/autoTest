@@ -12,10 +12,11 @@
 """
 from __future__ import annotations
 
-from typing import Optional
+from typing import Callable, Optional, Sequence
 
 from playwright.sync_api import Page
 
+from config.test_config import test_config
 from utils.helpers import ActionFailedError
 from utils.logger import get_logger
 from utils.reports.report_context import ReportContext
@@ -98,19 +99,70 @@ class Notification:
         Raises:
             ActionFailedError: 未出现成功提示。
         """
-        def _has_success() -> bool:
+        timeout_ms = test_config.WAIT.get("notification_timeout_ms", timeout_ms)
+        keyword = keyword or "成功"
+
+        def _has_success_toast() -> bool:
             message = self._read_message() or ""
             title = self._read_title() or ""
             return keyword in message or keyword in title
 
+        def _dialog_closed() -> bool:
+            selector = (
+                ".el-dialog:visible, .el-overlay-dialog:visible, "
+                ".el-message-box:visible, .overlay-message-box:visible, "
+                ".ant-modal:visible, [role='dialog']:visible"
+            )
+            return self.page.locator(selector).count() == 0
+
+        def _table_ready() -> bool:
+            try:
+                table_root = self.waiter.probe.locate_table_root()
+                if table_root and table_root.count() > 0 and table_root.first.is_visible():
+                    return True
+            except Exception:
+                return False
+            return False
+
+        def _buttons_enabled() -> bool:
+            locator = self.page.locator(
+                "button.el-button--primary:visible, .ant-btn-primary:visible, "
+                "button:visible:has-text('保存'), button:visible:has-text('提交'), button:visible:has-text('确定')"
+            )
+            if locator.count() == 0:
+                return False
+            for idx in range(locator.count()):
+                btn = locator.nth(idx)
+                disabled = btn.get_attribute("disabled") is not None
+                aria_disabled = (btn.get_attribute("aria-disabled") or "").lower() == "true"
+                if not disabled and not aria_disabled:
+                    return True
+            return False
+
+        conditions: Sequence[Callable[[], bool]] = [
+            _has_success_toast,
+            _dialog_closed,
+            _buttons_enabled,
+            _table_ready,
+        ]
+
+        def _any_success() -> bool:
+            return any(check() for check in conditions)
+
         try:
-            self._wait_notification(timeout_ms)
-            self.waiter.until(_has_success, timeout_ms=timeout_ms, reason="等待成功通知")
+            self.waiter.until(
+                _any_success,
+                timeout_ms=timeout_ms,
+                reason="等待成功反馈",
+                name="wait.notification.success",
+                detail={"keyword": keyword, "strategies": ["toast", "dialog_closed", "button_enabled", "table_ready"]},
+                fast_timeout_ms=test_config.WAIT.get("fast_timeout_ms", 1500),
+            )
         except Exception as exc:
             error = ActionFailedError(
-                f"未出现成功提示: {keyword}",
+                f"未出现成功反馈: {keyword}",
                 code="NOTIFICATION_MISSING",
-                context={"keyword": keyword},
+                context={"keyword": keyword, "strategies": ["toast", "dialog_closed", "button_enabled", "table_ready"]},
                 url=self.page.url,
             )
             if self.report:

@@ -4,6 +4,7 @@ from datetime import datetime, timedelta
 from typing import Any, Dict, List, Sequence, Tuple
 import re
 
+from config.test_config import test_config
 from utils.helpers import ActionFailedError, AssertionFailedError
 from utils.ui.form_utils import ControlType, FieldMeta
 
@@ -192,7 +193,12 @@ class UpdateStage(BaseStage):
         # 1) 如果 create stage 已产出 criteria，优先用它定位（更稳定）
         create_criteria = self._create_criteria()
         if create_criteria:
-            row_match = table.find_row(create_criteria, contains=True, limit=50, timeout_ms=8000)
+            row_match = table.find_row(
+                create_criteria,
+                contains=True,
+                limit=test_config.WAIT.get("find_row_limit", 20),
+                timeout_ms=test_config.WAIT.get("find_row_timeout_ms", 8000),
+            )
             if row_match is not None:
                 row_index, row_dict = row_match
                 return row_index, row_dict, create_criteria, True
@@ -476,11 +482,15 @@ class UpdateStage(BaseStage):
     def _wait_after_submit(self) -> None:
         waiter = self.context.base_test.waiter
         try:
-            waiter.refresh_complete(timeout_ms=15000)
+            waiter.dialog_gone(timeout_ms=test_config.WAIT.get("dialog_gone_timeout_ms", 8000))
         except Exception:
             pass
         try:
-            waiter.loading_gone(timeout_ms=8000)
+            waiter.table_ready(timeout_ms=test_config.WAIT.get("table_ready_timeout_ms", 12000))
+        except Exception:
+            pass
+        try:
+            waiter.loading_gone(timeout_ms=test_config.WAIT.get("loading_gone_timeout_ms", 8000))
         except Exception:
             pass
 
@@ -490,7 +500,12 @@ class UpdateStage(BaseStage):
         editable_fields: Sequence[Tuple[FieldMeta, Any]],
     ) -> Tuple[int, Dict[str, str]]:
         table = self.context.base_test.table_utils
-        row_match = table.find_row(criteria, contains=True, limit=50, timeout_ms=10000)
+        row_match = table.find_row(
+            criteria,
+            contains=True,
+            limit=test_config.WAIT.get("find_row_limit", 20),
+            timeout_ms=test_config.WAIT.get("find_row_timeout_ms", 8000),
+        )
         if row_match is None:
             raise AssertionFailedError(
                 "保存后未找到目标行",

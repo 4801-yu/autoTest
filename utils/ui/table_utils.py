@@ -36,6 +36,7 @@ from typing import Any, Dict, List, Optional, Union
 
 from playwright.sync_api import Locator, Page
 
+from config.test_config import test_config
 from utils.helpers import ActionFailedError, AssertionFailedError, ElementNotFoundError
 from utils.logger import get_logger
 from utils.reports.report_context import ReportContext
@@ -193,9 +194,9 @@ class TableUtils:
         criteria: Dict[str, Any],
         *,
         contains: bool = False,
-        limit: Optional[int] = 50,
-        timeout_ms: int = 5000,
-        poll_interval_ms: int = 250,
+        limit: Optional[int] = None,
+        timeout_ms: Optional[int] = None,
+        poll_interval_ms: Optional[int] = None,
     ) -> Optional[tuple[int, Dict[str, Any]]]:
         """
         根据列名匹配行并返回 (row_index, row_dict)。
@@ -207,7 +208,14 @@ class TableUtils:
         if not isinstance(criteria, dict) or not criteria:
             return None
 
-        timeout_ms = max(timeout_ms, 0)
+        if limit is None:
+            limit = test_config.WAIT.get("find_row_limit", 20)
+        if timeout_ms is None:
+            timeout_ms = test_config.WAIT.get("find_row_timeout_ms", 8000)
+        if poll_interval_ms is None:
+            poll_interval_ms = test_config.WAIT.get("find_row_poll_interval_ms", 250)
+
+        timeout_ms = max(int(timeout_ms), 0)
         deadline = time.time() + (timeout_ms / 1000 if timeout_ms else 0)
         last_rows: List[Dict[str, Any]] = []
 
@@ -240,6 +248,12 @@ class TableUtils:
                 "table.find_row",
                 {"criteria": criteria, "index": None, "contains": contains, "rows_scanned": len(last_rows)},
             )
+            try:
+                preview_rows = self.get_rows(limit=5)
+                if preview_rows:
+                    self.report.add_table_snapshot(list(preview_rows[0].keys()), preview_rows[:5])
+            except Exception:
+                pass
         return None
 
     def click_row(self, index: int) -> None:

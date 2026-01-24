@@ -2,7 +2,8 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Tuple, Optional
 
-from utils.helpers import ActionFailedError
+from config.test_config import test_config
+from utils.helpers import ActionFailedError, AssertionFailedError
 from utils.ui.asserts.table_asserts import normalize_table_value
 
 from .base_stage import BaseStage
@@ -115,7 +116,12 @@ class DeleteStage(BaseStage):
         # 先尝试：如果 create stage 有 criteria，优先用它定位（更稳定）
         create_criteria = self._create_criteria()
         if create_criteria:
-            row_match = table.find_row(create_criteria, contains=True, limit=50, timeout_ms=8000)
+            row_match = table.find_row(
+                create_criteria,
+                contains=True,
+                limit=test_config.WAIT.get("find_row_limit", 20),
+                timeout_ms=test_config.WAIT.get("find_row_timeout_ms", 8000),
+            )
             if row_match is not None:
                 row_index, row_dict = row_match
                 return row_index, row_dict, create_criteria, False  # 已存在，无需本 stage 新增
@@ -246,11 +252,15 @@ class DeleteStage(BaseStage):
     def _wait_after_submit(self) -> None:
         base_test = self.context.base_test
         try:
-            base_test.waiter.refresh_complete(timeout_ms=15000)
+            base_test.waiter.dialog_gone(timeout_ms=test_config.WAIT.get("dialog_gone_timeout_ms", 8000))
         except Exception:
             pass
         try:
-            base_test.waiter.loading_gone(timeout_ms=8000)
+            base_test.waiter.table_ready(timeout_ms=test_config.WAIT.get("table_ready_timeout_ms", 12000))
+        except Exception:
+            pass
+        try:
+            base_test.waiter.loading_gone(timeout_ms=test_config.WAIT.get("loading_gone_timeout_ms", 8000))
         except Exception:
             pass
 
@@ -360,22 +370,50 @@ class DeleteStage(BaseStage):
     def _wait_post_delete(self) -> None:
         base_test = self.context.base_test
         try:
-            base_test.notification.wait_success(keyword="成功", timeout_ms=3000)
+            base_test.notification.wait_success(keyword="成功", timeout_ms=test_config.WAIT.get("notification_timeout_ms", 5000))
         except Exception:
             pass
         try:
-            base_test.waiter.refresh_complete(timeout_ms=15000)
+            base_test.waiter.table_ready(timeout_ms=test_config.WAIT.get("table_ready_timeout_ms", 12000))
         except Exception:
             pass
         try:
-            base_test.waiter.loading_gone(timeout_ms=8000)
+            base_test.waiter.loading_gone(timeout_ms=test_config.WAIT.get("loading_gone_timeout_ms", 8000))
         except Exception:
             pass
 
     def _verify_deleted(self, criteria: Dict[str, str]) -> None:
         table = self.context.base_test.table_utils
-        if table.find_row(criteria, contains=True, limit=50, timeout_ms=5000) is not None:
-            raise AssertionError(f"删除后仍存在: {criteria}")
+        timeout_ms = test_config.WAIT.get("delete_verify_timeout_ms", 12000)
+        row_match = table.find_row(
+            criteria,
+            contains=True,
+            limit=test_config.WAIT.get("find_row_limit", 20),
+            timeout_ms=timeout_ms,
+        )
+        if row_match is not None:
+            rows_preview = table.get_rows(limit=5)
+            pagination = self._pagination_snapshot()
+            raise AssertionFailedError(
+                "删除后仍存在目标行",
+                code="DELETE_VERIFY_FAILED",
+                context={"criteria": criteria, "rows_preview": rows_preview[:5], "pagination": pagination},
+                url=self.context.base_test.page.url,
+            )
+
+    def _pagination_snapshot(self) -> Dict[str, Any]:
+        page = self.context.base_test.page
+        pagination = {"text": "", "current": "", "total": ""}
+        try:
+            locator = page.locator(".el-pagination, .vxe-pager, .ant-pagination")
+            if locator.count() > 0:
+                pagination["text"] = " ".join(locator.first.all_text_contents()).strip()
+                current = locator.first.locator(".is-active, .active, .ant-pagination-item-active")
+                if current.count() > 0:
+                    pagination["current"] = (current.first.text_content() or "").strip()
+        except Exception:
+            pass
+        return pagination
 
     # ---------------- helpers ----------------
 
