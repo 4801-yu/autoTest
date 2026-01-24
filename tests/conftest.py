@@ -257,11 +257,12 @@ def pytest_runtest_makereport(item, call):
         page = item.funcargs.get("page")
         if page is not None and test_config.SCREENSHOT.get("on_failure", True):
             try:
-                ctx.ensure_artifacts_dir()
                 ts = time.strftime("%Y%m%d_%H%M%S")
-                screenshot_path = ctx.artifacts_dir / f"screenshot_{ts}.png"
+                label = "失败截图"
+                screenshot_path = ctx.artifact_filename(label=label, ext="png", timestamp=ts)
+                ctx.ensure_artifacts_dir()
                 page.screenshot(path=str(screenshot_path), full_page=True)
-                ctx.add_artifact(screenshot_path)
+                ctx.add_artifact(screenshot_path, kind="failure_screenshot", label=label, meta={"when": rep.when})
             except Exception as exc:
                 logger.error(f"失败截图写入失败: {exc}")
 

@@ -10,10 +10,11 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Union
 import html
 import json
+import shutil
 
 from config.settings import settings
 from utils.helpers import UIAutomationError, write_json
-from utils.paths import sanitize_filename
+from utils.paths import decode_u_escapes, sanitize_filename
 
 
 def _now_ts() -> str:
@@ -79,6 +80,13 @@ class ReportContext:
     ended_at: str = ""
 
     _html_builder: Optional[Callable[["ReportContext"], str]] = field(default=None, init=False, repr=False)
+    _base_results_dir: Path = field(default_factory=Path, init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        self._base_results_dir = settings.RESULTS_DIR / self.work_id
+        if not self.artifacts_dir:
+            default_name = sanitize_filename(self.test_id or self.nodeid, max_len=120)
+            self.artifacts_dir = self._base_results_dir / default_name
 
     def ensure_artifacts_dir(self) -> None:
         self.artifacts_dir.mkdir(parents=True, exist_ok=True)
@@ -95,11 +103,13 @@ class ReportContext:
     def set_display_name(self, display_name: str) -> None:
         self.display_name = display_name or ""
         self.test_title = self.display_name
+        self._refresh_artifacts_dir()
 
     def set_actions(self, actions: List[str]) -> None:
         self.actions = list(dict.fromkeys(actions))
         if actions:
             self.action = actions[0]
+        self._refresh_artifacts_dir()
 
     def add_action(self, action: str) -> None:
         if action and action not in self.actions:
@@ -109,6 +119,7 @@ class ReportContext:
         self.action = action or ""
         if action:
             self.add_action(action)
+        self._refresh_artifacts_dir()
 
     def set_final_status(self, status: str) -> None:
         self.final_status = status or ""
@@ -300,6 +311,29 @@ class ReportContext:
         write_json(path, self.to_dict())
         return path
 
+    # ---------------- artifacts naming ----------------
+    def artifact_filename(
+        self,
+        label: str,
+        *,
+        action: Optional[str] = None,
+        ext: str = "png",
+        timestamp: Optional[str] = None,
+    ) -> Path:
+        try:
+            self._refresh_artifacts_dir()
+        except Exception:
+            # 命名逻辑不能影响主流程
+            pass
+        display = self.display_name or self.test_title or self.test_id or "用例"
+        action_text = action or self.action or "ACTION"
+        label_text = label or "artifact"
+        ts = timestamp or datetime.now().strftime("%Y%m%d_%H%M%S")
+        raw_name = f"{display}__{action_text}__{label_text}__{ts}"
+        safe_name = sanitize_filename(raw_name, max_len=120)
+        suffix = ext.lstrip(".") or "dat"
+        return self.artifacts_dir / f"{safe_name}.{suffix}"
+
     # ---------------- summaries ----------------
     def summarize_data(self) -> str:
         if not self.generated_data:
@@ -317,7 +351,14 @@ class ReportContext:
         )
 
     def summarize_artifacts(self) -> str:
-        return ", ".join([a.get("path", "") for a in self.artifacts if a.get("path")])
+        names: List[str] = []
+        for artifact in self.artifacts:
+            path = artifact.get("path", "")
+            if not path:
+                continue
+            base = Path(str(path)).name
+            names.append(decode_u_escapes(base))
+        return ", ".join(names[:6])
 
     def summarize_stages(self) -> str:
         parts = []
@@ -382,6 +423,33 @@ class ReportContext:
                 return self._default_html()
         return self._default_html()
 
+    # ---------------- internal helpers ----------------
+    def _dir_name_candidate(self) -> str:
+        if self.display_name:
+            base = f"{self.display_name}__{self.action or 'ACTION'}"
+        else:
+            base = self.test_id or self.nodeid
+        return sanitize_filename(base, max_len=120)
+
+    def _refresh_artifacts_dir(self) -> None:
+        if not self._base_results_dir:
+            self._base_results_dir = settings.RESULTS_DIR / self.work_id
+        new_dir = self._base_results_dir / self._dir_name_candidate()
+        if not self.artifacts_dir:
+            self.artifacts_dir = new_dir
+            return
+        if new_dir == self.artifacts_dir:
+            return
+
+        old_dir = self.artifacts_dir
+        try:
+            if old_dir.exists() and not new_dir.exists():
+                shutil.move(str(old_dir), str(new_dir))
+            self.artifacts_dir = new_dir
+        except Exception as exc:
+            # 目录调整失败不能影响主流程，保留旧目录并记录 warning
+            self.add_warning({"message": "artifacts_dir refresh failed", "context": {"from": str(old_dir), "to": str(new_dir), "error": str(exc)}})
+
 
 def get_work_id(config) -> str:
     work_id = getattr(config, "_work_id", None)
@@ -397,8 +465,8 @@ def get_report_context(item) -> ReportContext:
     if ctx is not None:
         return ctx
     work_id = get_work_id(item.config)
-    test_id = sanitize_filename(item.nodeid, max_length=120)
-    artifacts_dir = settings.RESULTS_DIR / work_id / test_id
+    test_id = sanitize_filename(item.nodeid, max_len=120)
+    artifacts_dir = settings.RESULTS_DIR / work_id / "case"
     ctx = ReportContext(
         work_id=work_id,
         test_id=test_id,

@@ -419,16 +419,18 @@ class BaseTest:
         主动截取业务步骤截图（不是失败截图入口；失败截图由 conftest 统一）。
         """
         try:
-            self.report_ctx.ensure_artifacts_dir()
             ts = time.strftime("%Y%m%d_%H%M%S")
-            safe = "".join(ch if ch.isalnum() or ch in ("-", "_") else "_" for ch in name)[:80]
-            path = self.report_ctx.artifacts_dir / f"{safe}_{ts}.png"
+            path = self.report_ctx.artifact_filename(label=name, ext="png", timestamp=ts)
+            self.report_ctx.ensure_artifacts_dir()
             self.page.screenshot(path=str(path), full_page=full_page)
-            self.report_ctx.add_artifact(path)
+            self.report_ctx.add_artifact(path, kind="screenshot", label=name)
             self.report_ctx.add_step("artifact.screenshot", {"name": name, "path": str(path)})
             return path
         except Exception as exc:
-            self._report_error("artifact.screenshot.failed", exc, {"name": name})
+            try:
+                self.report_ctx.add_warning({"message": "artifact.screenshot.failed", "context": {"name": name, "error": str(exc)}})
+            except Exception:
+                logger.warning("artifact.screenshot.failed: %s", exc)
             return None
 
     # ------------------------- report + result -------------------------
