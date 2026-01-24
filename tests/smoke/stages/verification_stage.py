@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, Tuple
 
+from config.test_config import test_config
 from utils.helpers import AssertionFailedError
 from utils.ui.asserts.table_asserts import normalize_table_value
 
@@ -18,10 +19,11 @@ class VerificationStage(BaseStage):
         action = self.context.action
         criteria = self._criteria()
         self._emit(EventType.VERIFICATION_STARTED, {"action": action, "criteria": criteria})
+        budget_ms = test_config.WAIT.get("verification_budget_ms", 20000)
 
         try:
             if action == "CREATE":
-                row_index, row_snapshot = self._assert_has_row(criteria)
+                row_index, row_snapshot = self._assert_has_row(criteria, budget_ms=budget_ms)
                 result = {
                     "summary": "Verification passed for CREATE",
                     "criteria": criteria,
@@ -30,7 +32,7 @@ class VerificationStage(BaseStage):
                 }
             elif action == "UPDATE":
                 changes = self._expected_changes()
-                row_index, row_snapshot = self._assert_has_row(criteria)
+                row_index, row_snapshot = self._assert_has_row(criteria, budget_ms=budget_ms)
                 visible_changes = {k: v for k, v in changes.items() if k in row_snapshot}
                 if visible_changes:
                     self._assert_row_values(row_snapshot, visible_changes)
@@ -43,7 +45,7 @@ class VerificationStage(BaseStage):
                     "visible_changes": visible_changes,
                 }
             elif action == "DELETE":
-                self._assert_row_not_exists(criteria)
+                self._assert_row_not_exists(criteria, budget_ms=budget_ms)
                 result = {"summary": "Verification passed for DELETE", "criteria": criteria}
             else:
                 result = {"summary": f"No verification required for {action}", "criteria": criteria}
@@ -68,17 +70,38 @@ class VerificationStage(BaseStage):
         update_result = self.context.stage_results.get("update", {}).get("result", {})
         return dict(update_result.get("changes_map") or update_result.get("changes") or {})
 
-    def _assert_has_row(self, criteria: Dict[str, str]) -> Tuple[int, Dict[str, Any]]:
+    def _assert_has_row(self, criteria: Dict[str, str], *, budget_ms: int) -> Tuple[int, Dict[str, Any]]:
         table = self.context.base_test.table_utils
-        row_match = table.find_row(criteria, contains=True, limit=50, timeout_ms=8000)
-        if row_match is None:
+        wait_cfg = test_config.WAIT
+
+        def _row_exists() -> bool:
+            return table.find_row(criteria, contains=True, limit=wait_cfg.get("find_row_limit", 20), timeout_ms=0) is not None
+
+        ok = self.context.base_test.waiter.wait_with_budget(
+            budget_ms,
+            checks=[("row_exists", _row_exists, {"criteria": criteria})],
+            poll_ms=200,
+            fast_ms=wait_cfg.get("fast_timeout_ms", 1500),
+            reason="验证目标行存在",
+            name="wait.verify.row_exists",
+            detail={"criteria": criteria},
+        )
+        if not ok:
+            preview = table.get_rows(limit=5)
             raise AssertionFailedError(
                 "表格未找到目标行",
                 code="VERIFY_ROW_NOT_FOUND",
-                context={"criteria": criteria},
+                context={"criteria": criteria, "rows_preview": preview[:5]},
                 url=self.context.base_test.page.url,
             )
-        row_index, row_snapshot = row_match
+
+        row_match = table.find_row(
+            criteria,
+            contains=True,
+            limit=wait_cfg.get("find_row_limit", 20),
+            timeout_ms=0,
+        )
+        row_index, row_snapshot = row_match if row_match is not None else (0, {})
         rows = table.get_rows(limit=row_index + 1)
         if row_index < len(rows):
             row_snapshot = rows[row_index]
@@ -99,13 +122,28 @@ class VerificationStage(BaseStage):
                 url=self.context.base_test.page.url,
             )
 
-    def _assert_row_not_exists(self, criteria: Dict[str, str]) -> None:
+    def _assert_row_not_exists(self, criteria: Dict[str, str], *, budget_ms: int) -> None:
         table = self.context.base_test.table_utils
-        if table.find_row(criteria, contains=True, limit=50, timeout_ms=5000) is not None:
+        wait_cfg = test_config.WAIT
+
+        def _row_absent() -> bool:
+            return table.find_row(criteria, contains=True, limit=wait_cfg.get("find_row_limit", 20), timeout_ms=0) is None
+
+        ok = self.context.base_test.waiter.wait_with_budget(
+            budget_ms,
+            checks=[("row_absent", _row_absent, {"criteria": criteria})],
+            poll_ms=200,
+            fast_ms=wait_cfg.get("fast_timeout_ms", 1500),
+            reason="验证目标行不存在",
+            name="wait.verify.row_absent",
+            detail={"criteria": criteria},
+        )
+        if not ok:
+            preview = table.get_rows(limit=5)
             raise AssertionFailedError(
                 "表格仍存在目标行",
                 code="VERIFY_ROW_STILL_EXISTS",
-                context={"criteria": criteria},
+                context={"criteria": criteria, "rows_preview": preview[:5]},
                 url=self.context.base_test.page.url,
             )
 

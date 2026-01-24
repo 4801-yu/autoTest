@@ -68,6 +68,7 @@ class ReportContext:
     tables: List[Dict[str, Any]] = field(default_factory=list)
     dialogs: List[Dict[str, Any]] = field(default_factory=list)
     notifications: List[Dict[str, Any]] = field(default_factory=list)
+    wait_records: List[Dict[str, Any]] = field(default_factory=list)
 
     errors: List[Dict[str, Any]] = field(default_factory=list)
     warnings: List[Dict[str, Any]] = field(default_factory=list)
@@ -218,6 +219,37 @@ class ReportContext:
     def add_step(self, name: str, data: Dict[str, Any]) -> None:
         self.steps.append({"name": name, "data": data})
 
+    def add_wait_record(
+        self,
+        name: str,
+        *,
+        duration_ms: int,
+        timeout_ms: int,
+        result: str,
+        reason: str = "",
+        detail: Optional[Dict[str, Any]] = None,
+        stage: str = "",
+        error: str = "",
+        started_at: str = "",
+        ended_at: str = "",
+        url: str = "",
+    ) -> None:
+        self.wait_records.append(
+            {
+                "name": name,
+                "duration_ms": duration_ms,
+                "timeout_ms": timeout_ms,
+                "result": result,
+                "reason": reason,
+                "detail": detail or {},
+                "stage": stage or self.stage,
+                "error": error,
+                "started_at": started_at,
+                "ended_at": ended_at,
+                "url": url,
+            }
+        )
+
     def add_field_action(self, action: str, label: str, value: Any, control_type: str, result: str) -> None:
         self.steps.append(
             {
@@ -271,6 +303,11 @@ class ReportContext:
                 self.final_status = "FAILED"
             else:
                 self.final_status = "PASSED"
+        if self.wait_records:
+            try:
+                self.add_step("wait.summary", {"top3_by_stage": self.summarize_waits()})
+            except Exception:
+                pass
 
     # ---------------- 导出 ----------------
     def to_dict(self) -> Dict[str, Any]:
@@ -296,6 +333,7 @@ class ReportContext:
             "tables": self.tables,
             "dialogs": self.dialogs,
             "notifications": self.notifications,
+            "wait_records": self.wait_records,
             "soft_fails": self.soft_fails,
             "warnings": self.warnings,
             "errors": self.errors,
@@ -366,6 +404,27 @@ class ReportContext:
             parts.append(f"{record.get('stage_name')}:{record.get('status')}")
         return ", ".join(parts)
 
+    def summarize_waits(self, top_n: int = 3) -> Dict[str, List[Dict[str, Any]]]:
+        summary: Dict[str, List[Dict[str, Any]]] = {}
+        for record in self.wait_records:
+            stage = record.get("stage") or "unknown"
+            summary.setdefault(stage, []).append(record)
+
+        trimmed: Dict[str, List[Dict[str, Any]]] = {}
+        for stage, records in summary.items():
+            sorted_records = sorted(records, key=lambda item: int(item.get("duration_ms", 0)), reverse=True)
+            trimmed[stage] = [
+                {
+                    "name": item.get("name"),
+                    "duration_ms": item.get("duration_ms"),
+                    "timeout_ms": item.get("timeout_ms"),
+                    "result": item.get("result"),
+                    "reason": item.get("reason"),
+                }
+                for item in sorted_records[:top_n]
+            ]
+        return trimmed
+
     def to_user_properties(self) -> List[tuple[str, str]]:
         return [
             ("DISPLAY_NAME", self.display_name),
@@ -401,6 +460,7 @@ class ReportContext:
             self._details_block("Tables", _format_json(self.tables)),
             self._details_block("Dialogs", _format_json(self.dialogs)),
             self._details_block("Notifications", _format_json(self.notifications)),
+            self._details_block("Wait Records", _format_json(self.wait_records)),
         ]
         if self.warnings:
             parts.append(self._details_block("Warnings", _format_json(self.warnings)))

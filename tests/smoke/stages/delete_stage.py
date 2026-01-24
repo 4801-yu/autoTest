@@ -2,7 +2,8 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Tuple, Optional
 
-from utils.helpers import ActionFailedError
+from config.test_config import test_config
+from utils.helpers import ActionFailedError, AssertionFailedError
 from utils.ui.asserts.table_asserts import normalize_table_value
 
 from .base_stage import BaseStage
@@ -115,7 +116,12 @@ class DeleteStage(BaseStage):
         # 先尝试：如果 create stage 有 criteria，优先用它定位（更稳定）
         create_criteria = self._create_criteria()
         if create_criteria:
-            row_match = table.find_row(create_criteria, contains=True, limit=50, timeout_ms=8000)
+            row_match = table.find_row(
+                create_criteria,
+                contains=True,
+                limit=test_config.WAIT.get("find_row_limit", 20),
+                timeout_ms=test_config.WAIT.get("find_row_timeout_ms", 8000),
+            )
             if row_match is not None:
                 row_index, row_dict = row_match
                 return row_index, row_dict, create_criteria, False  # 已存在，无需本 stage 新增
@@ -245,14 +251,29 @@ class DeleteStage(BaseStage):
 
     def _wait_after_submit(self) -> None:
         base_test = self.context.base_test
-        try:
-            base_test.waiter.refresh_complete(timeout_ms=15000)
-        except Exception:
-            pass
-        try:
-            base_test.waiter.loading_gone(timeout_ms=8000)
-        except Exception:
-            pass
+        wait_cfg = test_config.WAIT
+        ok = base_test.waiter.wait_with_budget(
+            wait_cfg.get("submit_budget_ms", 10000),
+            checks=[
+                ("dialog_gone", base_test.waiter.try_dialog_gone, {"selector": "dialog"}),
+                ("table_ready", base_test.waiter.try_table_ready, {"selector": "table_root"}),
+                ("loading_gone", base_test.waiter.try_loading_gone, {"selector": "loading"}),
+            ],
+            fallback_checks=[
+                ("network_idle", lambda: base_test.waiter.try_network_idle(300), {"state": "networkidle"}),
+            ],
+            poll_ms=200,
+            fast_ms=wait_cfg.get("fast_timeout_ms", 1500),
+            reason="新增后等待页面就绪",
+            name="wait.delete.create_after_submit",
+        )
+        if not ok:
+            raise ActionFailedError(
+                "新增后页面未在预算内就绪",
+                code="DELETE_CREATE_WAIT_TIMEOUT",
+                context={"budget_ms": wait_cfg.get("submit_budget_ms", 10000)},
+                url=base_test.page.url,
+            )
 
     # ---------------- delete actions (batch-first-row) ----------------
 
@@ -359,23 +380,84 @@ class DeleteStage(BaseStage):
 
     def _wait_post_delete(self) -> None:
         base_test = self.context.base_test
+        wait_cfg = test_config.WAIT
         try:
-            base_test.notification.wait_success(keyword="成功", timeout_ms=3000)
-        except Exception:
-            pass
-        try:
-            base_test.waiter.refresh_complete(timeout_ms=15000)
-        except Exception:
-            pass
-        try:
-            base_test.waiter.loading_gone(timeout_ms=8000)
-        except Exception:
-            pass
+            base_test.notification.wait_success(keyword="成功", timeout_ms=wait_cfg.get("notification_timeout_ms", 5000))
+        except Exception as exc:  # noqa: BLE001
+            self.context.add_warning("删除后未捕获成功提示", {"error": str(exc)})
+
+        table = base_test.table_utils
+        before_count = table.row_count()
+
+        def _row_count_changed() -> bool:
+            return table.row_count() != before_count
+
+        ok = base_test.waiter.wait_with_budget(
+            wait_cfg.get("delete_budget_ms", 15000),
+            checks=[
+                ("row_count_changed", _row_count_changed, {"before": before_count}),
+                ("table_ready", base_test.waiter.try_table_ready, {"selector": "table_root"}),
+                ("loading_gone", base_test.waiter.try_loading_gone, {"selector": "loading"}),
+            ],
+            fallback_checks=[
+                ("network_idle", lambda: base_test.waiter.try_network_idle(300), {"state": "networkidle"}),
+            ],
+            poll_ms=200,
+            fast_ms=wait_cfg.get("fast_timeout_ms", 1500),
+            reason="删除后等待页面刷新",
+            name="wait.delete.post_action",
+            detail={"before_count": before_count},
+        )
+        if not ok:
+            raise ActionFailedError(
+                "删除后页面未在预算内刷新",
+                code="DELETE_WAIT_TIMEOUT",
+                context={"budget_ms": wait_cfg.get("delete_budget_ms", 15000), "before_count": before_count},
+                url=base_test.page.url,
+            )
 
     def _verify_deleted(self, criteria: Dict[str, str]) -> None:
         table = self.context.base_test.table_utils
-        if table.find_row(criteria, contains=True, limit=50, timeout_ms=5000) is not None:
-            raise AssertionError(f"删除后仍存在: {criteria}")
+        wait_cfg = test_config.WAIT
+
+        def _row_absent() -> bool:
+            return table.find_row(criteria, contains=True, limit=wait_cfg.get("find_row_limit", 20), timeout_ms=0) is None
+
+        ok = self.context.base_test.waiter.wait_with_budget(
+            wait_cfg.get("delete_verify_timeout_ms", 12000),
+            checks=[
+                ("row_absent", _row_absent, {"criteria": criteria}),
+                ("table_ready", self.context.base_test.waiter.try_table_ready, {"selector": "table_root"}),
+            ],
+            poll_ms=200,
+            fast_ms=wait_cfg.get("fast_timeout_ms", 1500),
+            reason="删除后验证目标行不存在",
+            name="wait.delete.verify_absent",
+            detail={"criteria": criteria},
+        )
+        if not ok:
+            rows_preview = table.get_rows(limit=5)
+            pagination = self._pagination_snapshot()
+            raise AssertionFailedError(
+                "删除后仍存在目标行",
+                code="DELETE_VERIFY_FAILED",
+                context={"criteria": criteria, "rows_preview": rows_preview[:5], "pagination": pagination},
+                url=self.context.base_test.page.url,
+            )
+
+    def _pagination_snapshot(self) -> Dict[str, Any]:
+        page = self.context.base_test.page
+        pagination = {"text": "", "current": "", "total": ""}
+        try:
+            locator = page.locator(".el-pagination, .vxe-pager, .ant-pagination")
+            if locator.count() > 0:
+                pagination["text"] = " ".join(locator.first.all_text_contents()).strip()
+                current = locator.first.locator(".is-active, .active, .ant-pagination-item-active")
+                if current.count() > 0:
+                    pagination["current"] = (current.first.text_content() or "").strip()
+        except Exception:
+            pass
+        return pagination
 
     # ---------------- helpers ----------------
 

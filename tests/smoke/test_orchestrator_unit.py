@@ -47,6 +47,30 @@ class FakeWaiter:
     def refresh_complete(self, timeout_ms: int = 0) -> None:  # noqa: ARG002
         return None
 
+    def wait_with_budget(  # noqa: ANN001
+        self,
+        budget_ms: int,
+        *,
+        checks,
+        poll_ms: int = 200,  # noqa: ARG002
+        fast_ms: int | None = None,  # noqa: ARG002
+        fallback_checks=None,  # noqa: ANN001
+        reason: str = "",  # noqa: ARG002
+        name: str = "wait.with_budget",  # noqa: ARG002
+        detail=None,  # noqa: ANN001
+    ) -> bool:
+        for _, fn, _ in checks:
+            if fn():
+                return True
+        if fallback_checks:
+            for _, fn, _ in fallback_checks:
+                if fn():
+                    return True
+        return True
+
+    def try_table_ready(self) -> bool:
+        return True
+
 
 class FakeQueryPanel:
     def get_query_titles(self) -> List[Dict[str, str]]:
@@ -167,3 +191,25 @@ def test_orchestrator_soft_fail_on_missing_capability() -> None:
     # 关键：缺 capability 时不应该继续执行 query stage
     assert "capability" in result["stage_results"]
     assert "query" not in result["stage_results"]
+
+
+def test_orchestrator_gate_blocks_delete_stage() -> None:
+    base_test = FakeBaseTest(buttons=["查询"])  # 无删除能力
+    orchestrator = SmokeOrchestrator(base_test, event_bus=EventBus())
+
+    result = orchestrator.execute(_spec(["删除"]), "删除", soft_fail=True)
+
+    assert result["final_status"] == "SOFT_FAIL"
+    assert "capability" in result["stage_results"]
+    assert "delete" not in result["stage_results"]
+
+
+def test_orchestrator_gate_blocks_update_stage() -> None:
+    base_test = FakeBaseTest(buttons=["查询"])  # 无编辑能力
+    orchestrator = SmokeOrchestrator(base_test, event_bus=EventBus())
+
+    result = orchestrator.execute(_spec(["编辑"]), "编辑", soft_fail=True)
+
+    assert result["final_status"] == "SOFT_FAIL"
+    assert "capability" in result["stage_results"]
+    assert "update" not in result["stage_results"]

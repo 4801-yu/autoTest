@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from typing import Any, Dict, Iterable, List
 
+from config.test_config import test_config
+
 from ..events.event_types import EventType
 from .base_stage import BaseStage
 
@@ -13,16 +15,18 @@ class CapabilityStage(BaseStage):
     def _execute_impl(self) -> Dict[str, Any]:
         base_test = self.context.base_test
 
-        # 先 page_ready，再尽量 table_ready，降低“按钮尚未渲染/行内操作列未出现”的误判概率
-        try:
-            base_test.waiter.page_ready(timeout_ms=15000)
-        except Exception:
-            pass
-
-        try:
-            base_test.waiter.table_ready(timeout_ms=15000)
-        except Exception:
-            pass
+        # 短预算等待表格就绪，降低“按钮尚未渲染/行内操作列未出现”的误判概率
+        wait_cfg = test_config.WAIT
+        ok = base_test.waiter.wait_with_budget(
+            wait_cfg.get("capability_budget_ms", 5000),
+            checks=[("table_ready", base_test.waiter.try_table_ready, {"selector": "table_root"})],
+            poll_ms=200,
+            fast_ms=wait_cfg.get("fast_timeout_ms", 1500),
+            reason="能力探测前等待表格渲染",
+            name="wait.capability.table_ready",
+        )
+        if not ok:
+            self.context.add_warning("能力探测前表格未在预算内就绪", {"budget_ms": wait_cfg.get("capability_budget_ms", 5000)})
 
         visible_buttons = self._collect_visible_buttons()
 

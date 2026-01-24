@@ -20,20 +20,16 @@ class EvidenceCollector:
     def connect(self) -> None:
         if not self.enabled:
             return
-        self.event_bus.subscribe(EventType.NAVIGATION_COMPLETED, self._on_navigation_completed)
         self.event_bus.subscribe(EventType.ACTION_COMPLETED, self._on_action_completed)
-        self.event_bus.subscribe(EventType.VERIFICATION_COMPLETED, self._on_verification_completed)
-
-    def _on_navigation_completed(self, event: Event) -> None:
-        self._capture("页面到达", meta={"event": event.type.value, "url": event.data.get("url", "")})
 
     def _on_action_completed(self, event: Event) -> None:
         action = event.data.get("action", "ACTION")
+        status = (event.data.get("status") or "").upper()
+        if status != "PASSED":
+            return
+        if action not in {"CREATE", "UPDATE", "DELETE"}:
+            return
         self._capture(f"{action}_完成", meta={"event": event.type.value, "action": action})
-
-    def _on_verification_completed(self, event: Event) -> None:
-        action = event.data.get("action", "VERIFY")
-        self._capture(f"{action}_验证完成", meta={"event": event.type.value, "action": action})
 
     def _capture(self, label: str, *, kind: str = "screenshot", meta: Dict[str, Any] | None = None) -> None:
         if not self.enabled:

@@ -30,6 +30,14 @@ class ResultBuilder:
                 }
             )
 
+        wait_summary = {}
+        report_ctx = getattr(ctx.base_test, "report_ctx", None)
+        if report_ctx is not None and hasattr(report_ctx, "summarize_waits"):
+            try:
+                wait_summary = report_ctx.summarize_waits()
+            except Exception:
+                wait_summary = {}
+
         return {
             "action": ctx.action,
             "final_status": final_status,
@@ -46,6 +54,7 @@ class ResultBuilder:
             "criteria": criteria,
             "primary_keys": primary_keys,
             "metrics": {"duration_ms": duration_ms, "stages": stage_metrics},
+            "wait_summary": wait_summary,
             "artifacts": [self._artifact_view(a) for a in ctx.artifacts],
             "errors": ctx.errors,
             "warnings": ctx.warnings,

@@ -116,6 +116,8 @@ class ReportBuilder:
             _details("Fields", _fmt(ctx.fields)),
             _details("Stage Records", _fmt(ctx.stage_records)),
             _details("Stage Table", _stage_table(ctx.stage_records), raw_html=True),
+            _details("Wait Summary (Top3 by Stage)", _fmt(ctx.summarize_waits())),
+            _details("Wait Records", _fmt(ctx.wait_records)),
             _details("Steps", _fmt(ctx.steps)),
             _details("Artifacts", artifacts_section, raw_html=True, open_by_default=True),
             _details("Artifacts (JSON)", _fmt(ctx.artifacts)),

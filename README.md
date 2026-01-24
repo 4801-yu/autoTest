@@ -185,6 +185,27 @@ waiter.table_ready()
 rows = table.get_rows()
 ```
 
+## 性能策略与超时预算
+
+为降低单条用例耗时并保留稳定性，本项目采用“预算式等待 + 短路 + 短轮询”的统一等待策略：
+
+- **快速就绪判定（1-2s）**：优先判定弹窗关闭/表格可见/加载遮罩消失等“即可继续”的条件。
+- **预算式等待（10-15s）**：在预算内轮询多个条件，任一满足即返回；超时即失败并给出诊断上下文（criteria、表格快照、分页信息等）。
+- **禁止默认长等待**：长等待仅在调用方明确传入更大 timeout 时才允许。
+- **每次等待均可观测**：所有等待会记录到 ReportContext，报告中输出每个 Stage 内 Top3 的等待耗时与诊断字段（url/selector/error）。
+
+默认预算与参数在 `config/test_config.py::TestConfig.WAIT` 中集中配置，常用项如下：
+
+- `fast_timeout_ms`: 快速判定窗口（默认 1500ms）
+- `short_timeout_ms`: 通用短轮询上限（默认 12000ms）
+- `submit_budget_ms` / `delete_budget_ms` / `verification_budget_ms` / `capability_budget_ms`
+- `page_ready_timeout_ms` / `table_ready_timeout_ms` / `dialog_ready_timeout_ms`
+- `loading_gone_timeout_ms` / `refresh_timeout_ms` / `notification_timeout_ms`
+- `find_row_limit` / `find_row_timeout_ms` / `find_row_poll_interval_ms`
+- `verification_item_timeout_ms` / `verification_total_timeout_ms`
+
+当出现删除/更新等动作后的校验失败时，报告会附带表格前几行快照与分页信息，便于快速定位是否由筛选/分页造成。若需回退或放宽预算，请在 `TestConfig.WAIT` 中调整对应项。
+
 ## 已删除的冗余模块（迁移至新入口）
 
 - utils/element/element_actions.py

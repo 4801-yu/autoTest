@@ -18,6 +18,7 @@ import re
 
 from playwright.sync_api import Locator, Page
 
+from config.test_config import test_config
 from utils.helpers import ActionFailedError, AssertionFailedError
 from utils.logger import get_logger
 from utils.reports.report_context import ReportContext
@@ -62,6 +63,7 @@ class QueryPanel:
         self.form = form
         self.probe = probe
         self.report = report
+        self._expanded = False
 
     def root(self) -> Locator:
         """
@@ -84,10 +86,13 @@ class QueryPanel:
         """
         确保查询面板展开（如存在“展开/收起”按钮）。
         """
+        if self._expanded:
+            return
         root = self.root()
         toggle = root.locator("button:has-text('展开'), button:has-text('更多')")
         if toggle.count() > 0 and toggle.first.is_visible():
             toggle.first.click()
+        self._expanded = True
 
     def set(self, label: str, value: Any) -> Any:
         """
@@ -252,7 +257,7 @@ class QueryPanel:
             table: Optional[TableUtils] = None,
             submit_text: str = "查询",
             reset_text: str = "重置",
-            timeout_ms: int = 30000,
+            timeout_ms: int = 0,
             limit: int = 20,
     ) -> List[Dict[str, Any]]:
         """
@@ -270,6 +275,8 @@ class QueryPanel:
             records: 每个字段一条记录（passed/value/rows_checked/error）
         """
         self.ensure_expanded()
+        if timeout_ms <= 0:
+            timeout_ms = test_config.WAIT.get("query_timeout_ms", 10000)
         table = table or TableUtils(self.page, self.finder, self.waiter, self.probe, self.report)
 
         # 1) 解析 labels
@@ -468,7 +475,7 @@ class QueryPanel:
                 try:
                     if reset_text and self.finder.exists(reset_text, by="text", root=self.root()):
                         self.reset(reset_text)
-                        self.waiter.refresh_complete(timeout_ms=20000)
+                        self.waiter.refresh_complete(timeout_ms=test_config.WAIT.get("query_reset_timeout_ms", 8000))
                 except Exception:
                     pass
 

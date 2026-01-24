@@ -36,6 +36,7 @@ from typing import Any, Dict, List, Optional, Union
 
 from playwright.sync_api import Locator, Page
 
+from config.test_config import test_config
 from utils.helpers import ActionFailedError, AssertionFailedError, ElementNotFoundError
 from utils.logger import get_logger
 from utils.reports.report_context import ReportContext
@@ -193,9 +194,9 @@ class TableUtils:
         criteria: Dict[str, Any],
         *,
         contains: bool = False,
-        limit: Optional[int] = 50,
-        timeout_ms: int = 5000,
-        poll_interval_ms: int = 250,
+        limit: Optional[int] = None,
+        timeout_ms: Optional[int] = None,
+        poll_interval_ms: Optional[int] = None,
     ) -> Optional[tuple[int, Dict[str, Any]]]:
         """
         根据列名匹配行并返回 (row_index, row_dict)。
@@ -207,16 +208,24 @@ class TableUtils:
         if not isinstance(criteria, dict) or not criteria:
             return None
 
-        timeout_ms = max(timeout_ms, 0)
+        if limit is None:
+            limit = test_config.WAIT.get("find_row_limit", 20)
+        if timeout_ms is None:
+            timeout_ms = test_config.WAIT.get("find_row_timeout_ms", 8000)
+        if poll_interval_ms is None:
+            poll_interval_ms = test_config.WAIT.get("find_row_poll_interval_ms", 250)
+
+        timeout_ms = max(int(timeout_ms), 0)
         deadline = time.time() + (timeout_ms / 1000 if timeout_ms else 0)
         last_rows: List[Dict[str, Any]] = []
 
         while True:
-            try:
-                self.waiter.table_ready(timeout_ms=min(1500, max(timeout_ms, 0) or 1500))
-            except Exception:
-                # 某些页面没有明显 table_ready 信号，继续尝试读取
-                pass
+            if timeout_ms > 0:
+                try:
+                    self.waiter.table_ready(timeout_ms=min(1500, max(timeout_ms, 0) or 1500))
+                except Exception:
+                    # 某些页面没有明显 table_ready 信号，继续尝试读取
+                    pass
 
             last_rows = self.get_rows(limit=limit)
             for idx, row in enumerate(last_rows):
@@ -240,7 +249,20 @@ class TableUtils:
                 "table.find_row",
                 {"criteria": criteria, "index": None, "contains": contains, "rows_scanned": len(last_rows)},
             )
+            try:
+                preview_rows = self.get_rows(limit=5)
+                if preview_rows:
+                    self.report.add_table_snapshot(list(preview_rows[0].keys()), preview_rows[:5])
+            except Exception:
+                pass
         return None
+
+    def row_count(self) -> int:
+        """快速获取表格行数（当前页）。"""
+        try:
+            return self._body_rows().count()
+        except Exception:
+            return 0
 
     def click_row(self, index: int) -> None:
         """点击行。"""

@@ -4,6 +4,7 @@ from datetime import datetime, timedelta
 from typing import Any, Dict, List, Sequence, Tuple
 import re
 
+from config.test_config import test_config
 from utils.helpers import ActionFailedError, AssertionFailedError
 from utils.ui.form_utils import ControlType, FieldMeta
 
@@ -192,7 +193,12 @@ class UpdateStage(BaseStage):
         # 1) 如果 create stage 已产出 criteria，优先用它定位（更稳定）
         create_criteria = self._create_criteria()
         if create_criteria:
-            row_match = table.find_row(create_criteria, contains=True, limit=50, timeout_ms=8000)
+            row_match = table.find_row(
+                create_criteria,
+                contains=True,
+                limit=test_config.WAIT.get("find_row_limit", 20),
+                timeout_ms=test_config.WAIT.get("find_row_timeout_ms", 8000),
+            )
             if row_match is not None:
                 row_index, row_dict = row_match
                 return row_index, row_dict, create_criteria, True
@@ -475,14 +481,29 @@ class UpdateStage(BaseStage):
     # ---------------- reopen & verify ----------------
     def _wait_after_submit(self) -> None:
         waiter = self.context.base_test.waiter
-        try:
-            waiter.refresh_complete(timeout_ms=15000)
-        except Exception:
-            pass
-        try:
-            waiter.loading_gone(timeout_ms=8000)
-        except Exception:
-            pass
+        wait_cfg = test_config.WAIT
+        ok = waiter.wait_with_budget(
+            wait_cfg.get("submit_budget_ms", 10000),
+            checks=[
+                ("dialog_gone", waiter.try_dialog_gone, {"selector": "dialog"}),
+                ("table_ready", waiter.try_table_ready, {"selector": "table_root"}),
+                ("loading_gone", waiter.try_loading_gone, {"selector": "loading"}),
+            ],
+            fallback_checks=[
+                ("network_idle", lambda: waiter.try_network_idle(300), {"state": "networkidle"}),
+            ],
+            poll_ms=200,
+            fast_ms=wait_cfg.get("fast_timeout_ms", 1500),
+            reason="编辑提交后等待页面就绪",
+            name="wait.update.after_submit",
+        )
+        if not ok:
+            raise ActionFailedError(
+                "提交后页面未在预算内就绪",
+                code="UPDATE_WAIT_TIMEOUT",
+                context={"budget_ms": wait_cfg.get("submit_budget_ms", 10000)},
+                url=self.context.base_test.page.url,
+            )
 
     def _reopen_and_read(
         self,
@@ -490,15 +511,35 @@ class UpdateStage(BaseStage):
         editable_fields: Sequence[Tuple[FieldMeta, Any]],
     ) -> Tuple[int, Dict[str, str]]:
         table = self.context.base_test.table_utils
-        row_match = table.find_row(criteria, contains=True, limit=50, timeout_ms=10000)
-        if row_match is None:
+        wait_cfg = test_config.WAIT
+
+        def _row_exists() -> bool:
+            return table.find_row(criteria, contains=True, limit=wait_cfg.get("find_row_limit", 20), timeout_ms=0) is not None
+
+        ok = self.context.base_test.waiter.wait_with_budget(
+            wait_cfg.get("verification_budget_ms", 20000),
+            checks=[("row_exists", _row_exists, {"criteria": criteria})],
+            poll_ms=200,
+            fast_ms=wait_cfg.get("fast_timeout_ms", 1500),
+            reason="编辑保存后等待目标行出现",
+            name="wait.update.row_exists",
+            detail={"criteria": criteria},
+        )
+        if not ok:
             raise AssertionFailedError(
                 "保存后未找到目标行",
                 code="UPDATE_ROW_NOT_FOUND",
                 context={"criteria": criteria},
                 url=self.context.base_test.page.url,
             )
-        row_index, _ = row_match
+
+        row_match = table.find_row(
+            criteria,
+            contains=True,
+            limit=wait_cfg.get("find_row_limit", 20),
+            timeout_ms=0,
+        )
+        row_index, _ = row_match if row_match is not None else (0, {})
 
         self._emit_action_executing(
             "UPDATE",
