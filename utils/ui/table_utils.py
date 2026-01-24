@@ -187,17 +187,67 @@ class TableUtils:
         rows = self.get_rows(limit=1)
         return rows[0] if rows else {}
 
-    def find_row(self, match: Dict[str, Any]) -> Optional[int]:
-        """根据列名匹配行。"""
-        rows = self.get_rows()
-        for idx, row in enumerate(rows):
-            if all(row.get(key) == value for key, value in match.items()):
-                if self.report:
-                    self.report.add_step("table.find_row", {"match": match, "index": idx})
-                return idx
+    def find_row(
+        self,
+        match: Dict[str, Any],
+        *,
+        contains: bool = False,
+        limit: Optional[int] = 50,
+        timeout_ms: Optional[int] = None,
+    ) -> Optional[int]:
+        """根据列名匹配行，支持 contains 模式。"""
+        rows = self.get_rows(limit=limit)
+
+        if contains:
+            from utils.ui.asserts.table_asserts import normalize_table_value
+
+            wanted = {k: normalize_table_value(v) for k, v in match.items()}
+            for idx, row in enumerate(rows):
+                ok = True
+                for key, value in wanted.items():
+                    actual = normalize_table_value(row.get(key, ""))
+                    if value and value not in actual:
+                        ok = False
+                        break
+                if ok:
+                    if self.report:
+                        self.report.add_step("table.find_row", {"match": match, "index": idx, "contains": True})
+                    return idx
+        else:
+            for idx, row in enumerate(rows):
+                if all(row.get(key) == value for key, value in match.items()):
+                    if self.report:
+                        self.report.add_step("table.find_row", {"match": match, "index": idx})
+                    return idx
+
         if self.report:
-            self.report.add_step("table.find_row", {"match": match, "index": None})
+            self.report.add_step("table.find_row", {"match": match, "index": None, "contains": contains})
         return None
+
+    def find_row_with_data(
+        self,
+        match: Dict[str, Any],
+        *,
+        contains: bool = True,
+        limit: Optional[int] = 50,
+    ) -> tuple[Optional[int], Optional[Dict[str, Any]]]:
+        """返回命中行索引与行数据。"""
+        idx = self.find_row(match, contains=contains, limit=limit)
+        if idx is None:
+            return None, None
+        return idx, self.get_row(idx, limit=limit)
+
+    def get_row(self, index: int, *, limit: Optional[int] = None) -> Dict[str, Any]:
+        """获取指定索引的行数据。"""
+        rows = self.get_rows(limit=None if limit is None else max(limit, index + 1))
+        if index < 0 or index >= len(rows):
+            raise AssertionFailedError(
+                f"表格行索引越界: {index}",
+                code="TABLE_ROW_OUT_OF_RANGE",
+                context={"index": index, "row_count": len(rows)},
+                url=self.page.url,
+            )
+        return rows[index]
 
     def click_row(self, index: int) -> None:
         """点击行。"""
@@ -226,6 +276,10 @@ class TableUtils:
             )
         button.first.click()
 
+    def click_row_action(self, index: int, action_text: str) -> None:
+        """点击行内动作按钮（语义别名）。"""
+        self.click_action_in_row(index, action_text)
+
     def assert_row_equals(self, index: int, expected: Dict[str, Any]) -> None:
         """断言行数据与期望一致。"""
         rows = self.get_rows(limit=index + 1)
@@ -245,6 +299,61 @@ class TableUtils:
                     context={"expected": expected, "actual": actual},
                     url=self.page.url,
                 )
+
+    def assert_row_values(self, index: int, expected: Dict[str, Any], *, contains: bool = True) -> None:
+        """断言行数据包含期望值（默认 contains 模式）。"""
+        from utils.ui.asserts.table_asserts import normalize_table_value
+
+        row = self.get_row(index, limit=index + 5)
+        diffs: Dict[str, Dict[str, Any]] = {}
+        for key, value in expected.items():
+            exp = normalize_table_value(value)
+            act = normalize_table_value(row.get(key, ""))
+            if contains:
+                if exp and exp not in act:
+                    diffs[key] = {"expected_contains": exp, "actual": act}
+            else:
+                if exp != act:
+                    diffs[key] = {"expected": exp, "actual": act}
+
+        if diffs:
+            raise AssertionFailedError(
+                "表格行断言失败",
+                code="TABLE_ASSERT_FAILED",
+                context={"expected": expected, "actual": row, "diffs": diffs},
+                url=self.page.url,
+            )
+
+    def assert_row_not_exists(self, match: Dict[str, Any], *, contains: bool = True, limit: Optional[int] = 80) -> None:
+        """断言不存在满足条件的行。"""
+        idx = self.find_row(match, contains=contains, limit=limit)
+        if idx is not None:
+            row = self.get_row(idx, limit=limit)
+            raise AssertionFailedError(
+                "表格中仍存在不应存在的行",
+                code="TABLE_ROW_UNEXPECTED",
+                context={"match": match, "index": idx, "row": row},
+                url=self.page.url,
+            )
+
+    def select_row_checkbox(self, index: int) -> None:
+        """勾选行复选框（用于批量删除等场景）。"""
+        row = self._body_rows().nth(index)
+        checkbox = row.locator(
+            "input[type='checkbox'], .el-checkbox__input, .ant-checkbox-input, .vxe-checkbox--icon"
+        )
+        if checkbox.count() == 0:
+            raise ElementNotFoundError(
+                "未找到行复选框",
+                code="ROW_CHECKBOX_NOT_FOUND",
+                context={"index": index},
+                url=self.page.url,
+            )
+        checkbox.first.click()
+
+    def row_count(self) -> int:
+        """返回表格行数。"""
+        return self._body_rows().count()
 
     # ---------------------------
     # Locators (critical: avoid fixed duplicates)
