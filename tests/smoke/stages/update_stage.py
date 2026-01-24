@@ -2,16 +2,16 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 from typing import Any, Dict, List, Sequence, Tuple
+import re
 
 from utils.helpers import ActionFailedError, AssertionFailedError
-from utils.ui.asserts.table_asserts import normalize_table_value
 from utils.ui.form_utils import ControlType, FieldMeta
 
 from ..events.event_handlers import build_error_payload
 from .base_stage import BaseStage
 
 _KEY_PATTERNS = ["编码", "名称", "单号", "编号", "code", "name", "id"]
-_FORBIDDEN_LABEL_TOKENS = ["编码", "单号", "编号", "code", "id"]
+_UNIQUE_LABEL_TOKENS = ["编码", "单号", "编号", "id", "code"]
 
 _SELECT_TYPES = {
     ControlType.SELECT,
@@ -25,50 +25,47 @@ _DATE_TYPES = {ControlType.DATE_PICKER}
 _SWITCH_TYPES = {ControlType.SWITCH}
 _RADIO_CHECK_TYPES = {ControlType.RADIO, ControlType.CHECKBOX}
 
-_PREFERRED_TYPES = _INPUT_TYPES | _SELECT_TYPES | _NUMBER_TYPES | _DATE_TYPES
+_INTERACTIVE_SELECTOR = (
+    "input:not([type='hidden']), textarea, .el-select, .ant-select, .el-cascader, "
+    ".el-tree-select, .ant-tree-select, .el-switch, .ant-switch, [role='switch'], "
+    "[role='checkbox'], [role='radio'], input[type='checkbox'], input[type='radio'], "
+    ".el-radio, .ant-radio-wrapper, .el-checkbox, .ant-checkbox-wrapper"
+)
 
 
 def _ts() -> str:
     return datetime.now().strftime("%H%M%S")
 
 
-def _today_plus_one() -> str:
-    return (datetime.now() + timedelta(days=1)).strftime("%Y-%m-%d")
+def _normalize_value(value: Any) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, (list, tuple, set)):
+        return ",".join(_normalize_value(item) for item in value)
+    text = " ".join(str(value).split()).strip()
+    text = re.sub(r"[/.]", "-", text)
+    text = text.replace("年", "-").replace("月", "-").replace("日", "")
+    return text.strip()
 
 
-def _normalize_criteria(criteria: Dict[str, Any]) -> Dict[str, str]:
-    return {k: str(v) for k, v in (criteria or {}).items() if v not in (None, "")}
+def _normalize_map(data: Dict[str, Any]) -> Dict[str, str]:
+    return {k: _normalize_value(v) for k, v in (data or {}).items()}
 
 
 def _is_non_empty_row(row: Dict[str, Any]) -> bool:
-    return any(normalize_table_value(v) for v in (row or {}).values())
+    return any(_normalize_value(v) for v in (row or {}).values())
 
 
-def _matches_pattern(label: str) -> bool:
+def _is_unique_label(label: str) -> bool:
     lower = (label or "").lower()
-    return any(token.lower() in lower for token in _KEY_PATTERNS)
-
-
-def _is_forbidden_label(label: str) -> bool:
-    lower = (label or "").lower()
-    return any(token.lower() in lower for token in _FORBIDDEN_LABEL_TOKENS)
-
-
-def _coerce_bool(value: Any) -> bool:
-    if isinstance(value, bool):
-        return value
-    text = normalize_table_value(value).lower()
-    if text in {"true", "1", "是", "启用", "开", "on"}:
-        return True
-    if text in {"false", "0", "否", "停用", "关", "off"}:
-        return False
-    return bool(text)
+    return any(token.lower() in lower for token in _UNIQUE_LABEL_TOKENS)
 
 
 def _primary_keys_from_criteria(criteria: Dict[str, str]) -> List[Dict[str, str]]:
     keys: List[Dict[str, str]] = []
     for key, value in (criteria or {}).items():
-        if not normalize_table_value(value):
+        norm = _normalize_value(value)
+        if not norm:
             continue
         keys.append({"key": key, "value": str(value)})
         if len(keys) >= 3:
@@ -90,7 +87,6 @@ class UpdateStage(BaseStage):
             )
 
         row_index, target_row, criteria, used_create_criteria = self._select_target_row()
-        create_criteria = self._create_criteria()
 
         self._emit_action_executing(
             "UPDATE",
@@ -106,28 +102,42 @@ class UpdateStage(BaseStage):
             raise ActionFailedError("未找到编辑弹窗", code="DIALOG_NOT_FOUND", url=self.context.base_test.page.url)
 
         fields = self.context.base_test.form_utils.extract_fields(dialog_root)
-        changes = self._build_changes(dialog_root, fields)
-        changes_map = changes["changes_map"]
+        editable_fields = self._filter_editable_fields(dialog_root, fields)
+        if not editable_fields:
+            raise ActionFailedError(
+                "未找到可编辑字段",
+                code="UPDATE_NO_EDITABLE_FIELDS",
+                url=self.context.base_test.page.url,
+            )
 
-        self.context.set_generated_data({"update_changes": changes_map})
-        self._emit_data_generated(changes_map)
-        self.context.verification_data.update({"criteria": criteria, "expected_changes": changes_map})
+        self._emit_fields_extracted("form_editable", [self._field_brief(field) for field, _ in editable_fields])
+
+        old_values = self._read_values(dialog_root, editable_fields)
+        new_values = self._fill_all_fields(dialog_root, editable_fields, old_values)
+
+        payload = {"update_old_values": old_values, "update_changes": new_values}
+        self._emit_data_generated(payload)
+        self.context.set_generated_data(payload)
+        self.context.verification_data.update({"criteria": criteria, "expected_changes": new_values})
 
         ok, message = self.context.base_test.submit_dialog(wait_refresh=True)
         if not ok:
             raise AssertionError(f"提交失败: {message}")
 
-        verify_criteria = create_criteria or criteria
-        verified_index, row_snapshot = self._verify_row(verify_criteria, changes_map)
+        self._wait_after_submit()
 
-        primary_keys = _primary_keys_from_criteria(verify_criteria)
+        reopen_index, cur_values = self._reopen_and_read(criteria, editable_fields)
+        verify = self._verify_all_changed(old_values, new_values, cur_values)
+
+        primary_keys = _primary_keys_from_criteria(criteria)
         result = {
             "summary": "Update succeeded",
-            "criteria": verify_criteria,
-            "changes_map": changes_map,
+            "criteria": criteria,
+            "old_values": old_values,
+            "new_values": new_values,
             "primary_keys": primary_keys,
-            "row_index": verified_index,
-            "row_snapshot": row_snapshot,
+            "row_index": reopen_index,
+            "verify": verify,
             "target_row": target_row,
         }
         self._emit_action_completed("UPDATE", result, status="PASSED")
@@ -140,7 +150,9 @@ class UpdateStage(BaseStage):
             return True
 
         page = self.context.base_test.page
-        button_locator = page.locator("button:visible, .el-button:visible, .ant-btn:visible, a:visible, [role='button']:visible")
+        button_locator = page.locator(
+            "button:visible, .el-button:visible, .ant-btn:visible, a:visible, [role='button']:visible"
+        )
         texts = button_locator.all_text_contents() if button_locator.count() > 0 else []
         normalized = ["".join((t or "").split()) for t in texts]
         if any("编辑" in text for text in normalized):
@@ -150,7 +162,7 @@ class UpdateStage(BaseStage):
     def _create_criteria(self) -> Dict[str, str]:
         create_result = self.context.stage_results.get("create", {}).get("result", {})
         criteria = create_result.get("criteria") if isinstance(create_result, dict) else None
-        return _normalize_criteria(criteria or {})
+        return {k: str(v) for k, v in (criteria or {}).items() if v not in (None, "")}
 
     def _select_target_row(self) -> Tuple[int, Dict[str, Any], Dict[str, str], bool]:
         table = self.context.base_test.table_utils
@@ -234,148 +246,269 @@ class UpdateStage(BaseStage):
             return body_rows().nth(row_index)
         return self.context.base_test.page.locator("table tbody tr").nth(row_index)
 
-    # ---------------- changes ----------------
-    def _build_changes(self, dialog_root, fields: Sequence[FieldMeta]) -> Dict[str, Any]:
-        editable = [
-            field
-            for field in fields
-            if not field.disabled and field.control_type != ControlType.UPLOAD and not _is_forbidden_label(field.label)
-        ]
-        if not editable:
-            raise ActionFailedError(
-                "未找到可编辑字段",
-                code="UPDATE_NO_EDITABLE_FIELDS",
-                url=self.context.base_test.page.url,
-            )
+    # ---------------- editable fields ----------------
+    def _filter_editable_fields(self, dialog_root, fields: Sequence[FieldMeta]) -> List[Tuple[FieldMeta, Any]]:
+        form_utils = self.context.base_test.form_utils
+        editable: List[Tuple[FieldMeta, Any]] = []
+        skipped: List[Dict[str, Any]] = []
 
-        editable.sort(key=self._field_priority)
-        pick_count = min(3, max(1, len(editable)))
-        selected = editable[:pick_count]
-
-        changes_map: Dict[str, Any] = {}
-        changed_fields: List[Dict[str, Any]] = []
-
-        for field in selected:
-            old_value = None
+        for field in fields:
+            if field.disabled or field.control_type == ControlType.UPLOAD:
+                skipped.append({"label": field.label, "reason": "disabled_or_upload"})
+                continue
+            if _is_unique_label(field.label):
+                skipped.append({"label": field.label, "reason": "unique_key"})
+                continue
             try:
-                old_value = self.context.base_test.form_utils.get(dialog_root, field.label, strict=False)
-            except Exception:
-                old_value = None
+                content = form_utils._locate_content(dialog_root, field.label, strict=False)
+            except Exception as exc:  # noqa: BLE001 - 定位失败直接跳过
+                payload = build_error_payload(exc, default_code="FIELD_LOCATE_FAILED")
+                skipped.append({"label": field.label, "reason": "locate_failed", "error": payload})
+                continue
+            if self._is_readonly(content):
+                skipped.append({"label": field.label, "reason": "readonly"})
+                continue
+            if self._is_display_only(content):
+                skipped.append({"label": field.label, "reason": "display_only"})
+                continue
+            editable.append((field, content))
 
-            desired_value = self._next_value(field, old_value)
+        if skipped:
+            self.context.add_warning("部分字段被跳过（不可编辑或纯展示）", {"skipped": skipped[:10], "count": len(skipped)})
+        return editable
 
+    def _is_readonly(self, content) -> bool:
+        readonly_tokens = ["readonly", "is-readonly", "ant-input-disabled"]
+        try:
+            class_name = (content.get_attribute("class") or "").lower()
+        except Exception:
+            class_name = ""
+        if any(token in class_name for token in readonly_tokens):
+            return True
+        if content.locator("[readonly], [aria-readonly='true'], [data-readonly='true']").count() > 0:
+            return True
+        if content.locator("input[readonly], textarea[readonly]").count() > 0:
+            return True
+        return False
+
+    def _is_display_only(self, content) -> bool:
+        try:
+            return content.locator(_INTERACTIVE_SELECTOR).count() == 0
+        except Exception:
+            return False
+
+    # ---------------- read & fill ----------------
+    def _read_values(self, dialog_root, editable_fields: Sequence[Tuple[FieldMeta, Any]]) -> Dict[str, str]:
+        form_utils = self.context.base_test.form_utils
+        values: Dict[str, str] = {}
+        for field, _ in editable_fields:
             try:
-                actual_value = self.context.base_test.form_utils.fill(dialog_root, field.label, desired_value, strict=False)
-            except Exception as exc:  # noqa: BLE001 - select 允许降级
-                if field.control_type in _SELECT_TYPES and desired_value == "__AUTO_NEXT__":
-                    try:
-                        actual_value = self.context.base_test.form_utils.fill(dialog_root, field.label, "__AUTO_FIRST__", strict=False)
-                    except Exception as exc_retry:  # noqa: BLE001
-                        payload = build_error_payload(exc_retry, default_code="UPDATE_FILL_FAILED")
-                        self.context.add_warning("编辑字段填充失败，已跳过", {"field": field.label, "error": payload})
-                        continue
-                else:
-                    payload = build_error_payload(exc, default_code="UPDATE_FILL_FAILED")
-                    self.context.add_warning("编辑字段填充失败，已跳过", {"field": field.label, "error": payload})
-                    continue
+                raw = form_utils.get(dialog_root, field.label, strict=False)
+            except Exception as exc:  # noqa: BLE001
+                payload = build_error_payload(exc, default_code="UPDATE_GET_FAILED")
+                raise ActionFailedError(
+                    "读取字段值失败",
+                    code="UPDATE_GET_FAILED",
+                    context={"label": field.label, "error": payload},
+                    url=self.context.base_test.page.url,
+                ) from exc
+            values[field.label] = _normalize_value(raw)
+        return values
 
-            changes_map[field.label] = actual_value
-            changed_fields.append(
-                {
-                    "label": field.label,
-                    "old": old_value,
-                    "new": actual_value,
-                    "control_type": field.control_type.value,
-                }
-            )
+    def _fill_all_fields(
+        self,
+        dialog_root,
+        editable_fields: Sequence[Tuple[FieldMeta, Any]],
+        old_values: Dict[str, str],
+    ) -> Dict[str, str]:
+        form_utils = self.context.base_test.form_utils
+        new_values: Dict[str, str] = {}
 
-        if not changes_map:
+        for field, _ in editable_fields:
+            label = field.label
+            old_norm = old_values.get(label, "")
+            desired = self._next_value(field, old_norm, attempt=1)
+            actual = self._fill_and_readback(dialog_root, label, desired, old_norm)
+            if actual == old_norm:
+                desired_retry = self._next_value(field, old_norm, attempt=2)
+                actual = self._fill_and_readback(dialog_root, label, desired_retry, old_norm)
+            new_values[label] = actual
+
+        return new_values
+
+    def _fill_and_readback(self, dialog_root, label: str, value: Any, old_norm: str) -> str:
+        form_utils = self.context.base_test.form_utils
+        try:
+            form_utils.fill(dialog_root, label, value, strict=False)
+            current = form_utils.get(dialog_root, label, strict=False)
+        except Exception as exc:  # noqa: BLE001
+            payload = build_error_payload(exc, default_code="UPDATE_FILL_FAILED")
             raise ActionFailedError(
-                "未生成任何变更字段",
-                code="UPDATE_NO_CHANGES",
+                "编辑字段填充失败",
+                code="UPDATE_FILL_FAILED",
+                context={"label": label, "value": value, "error": payload},
                 url=self.context.base_test.page.url,
+            ) from exc
+        current_norm = _normalize_value(current)
+        if current_norm == old_norm:
+            # 记录一次 warning，最终断言会给出完整上下文。
+            self.context.add_warning(
+                "字段填充后值未变化",
+                {"label": label, "value": value, "old": old_norm, "current": current_norm},
             )
+        return current_norm
 
-        return {"changed_fields": changed_fields, "changes_map": changes_map}
-
-    def _field_priority(self, field: FieldMeta) -> Tuple[int, int, str]:
-        required_rank = 0 if field.required else 1
-        control_rank = 0 if field.control_type in _PREFERRED_TYPES else 1
-        return required_rank, control_rank, field.label
-
-    def _next_value(self, field: FieldMeta, old_value: Any) -> Any:
+    def _next_value(self, field: FieldMeta, old_norm: str, *, attempt: int) -> Any:
         if field.control_type in _INPUT_TYPES:
-            base = normalize_table_value(old_value) or "upd"
-            return f"{base}_upd_{_ts()}"[:80]
+            base = old_norm or "upd"
+            suffix = f"_upd_{_ts()}" if attempt == 1 else f"_upd_{_ts()}_{attempt}"
+            candidate = f"{base}{suffix}"[:100]
+            if _normalize_value(candidate) == old_norm:
+                candidate = f"{candidate}_x"
+            return candidate
         if field.control_type in _SELECT_TYPES:
             return "__AUTO_NEXT__"
         if field.control_type in _DATE_TYPES:
-            return _today_plus_one()
+            return self._next_date(old_norm, attempt)
         if field.control_type in _NUMBER_TYPES:
-            return self._increment_number(old_value)
+            return self._next_number(old_norm, attempt)
         if field.control_type in _SWITCH_TYPES:
-            return not _coerce_bool(old_value)
+            return not self._to_bool(old_norm)
         if field.control_type in _RADIO_CHECK_TYPES:
-            return "__AUTO_FIRST__"
-        return f"upd_{_ts()}"
+            return "__AUTO_NEXT__"
+        return f"upd_{_ts()}_{attempt}"
 
-    def _increment_number(self, old_value: Any) -> int | float:
-        if isinstance(old_value, (int, float)):
-            return old_value + 1
-        text = normalize_table_value(old_value)
+    def _next_date(self, old_norm: str, attempt: int) -> str:
+        base_day = datetime.now().date() + timedelta(days=attempt)
+        candidate = base_day.strftime("%Y-%m-%d")
+        if candidate == old_norm:
+            candidate = (base_day + timedelta(days=1)).strftime("%Y-%m-%d")
+        return candidate
+
+    def _next_number(self, old_norm: str, attempt: int) -> int | float:
         try:
-            value = float(text)
+            value = float(old_norm)
         except Exception:
-            return 1
-        if value.is_integer():
-            return int(value) + 1
-        return value + 1
+            return attempt
+        new_value = value + attempt
+        if new_value.is_integer():
+            return int(new_value)
+        return new_value
 
-    # ---------------- verification ----------------
-    def _verify_row(self, criteria: Dict[str, str], changes_map: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
+    def _to_bool(self, value: Any) -> bool:
+        text = _normalize_value(value).lower()
+        if text in {"true", "1", "是", "启用", "开", "on"}:
+            return True
+        if text in {"false", "0", "否", "停用", "关", "off"}:
+            return False
+        return bool(text)
+
+    # ---------------- reopen & verify ----------------
+    def _wait_after_submit(self) -> None:
+        waiter = self.context.base_test.waiter
+        try:
+            waiter.refresh_complete(timeout_ms=15000)
+        except Exception:
+            pass
+        try:
+            waiter.loading_gone(timeout_ms=8000)
+        except Exception:
+            pass
+
+    def _reopen_and_read(
+        self,
+        criteria: Dict[str, str],
+        editable_fields: Sequence[Tuple[FieldMeta, Any]],
+    ) -> Tuple[int, Dict[str, str]]:
         table = self.context.base_test.table_utils
         row_match = table.find_row(criteria, contains=True, limit=50, timeout_ms=10000)
         if row_match is None:
             raise AssertionFailedError(
-                "编辑后未找到目标行",
+                "保存后未找到目标行",
                 code="UPDATE_ROW_NOT_FOUND",
                 context={"criteria": criteria},
                 url=self.context.base_test.page.url,
             )
+        row_index, _ = row_match
 
-        row_index, row_snapshot = row_match
-        rows = table.get_rows(limit=row_index + 1)
-        if row_index < len(rows):
-            row_snapshot = rows[row_index]
+        self._emit_action_executing(
+            "UPDATE",
+            summary="Reopen edit dialog for verification",
+            criteria=criteria,
+            row_index=row_index,
+        )
+        self._open_edit_dialog(row_index)
 
-        mismatches: Dict[str, Dict[str, str]] = {}
-        for key, expected in changes_map.items():
-            exp = normalize_table_value(expected)
-            act = normalize_table_value(row_snapshot.get(key, ""))
-            if exp and exp not in act:
-                mismatches[key] = {"expected_contains": exp, "actual": act}
+        dialog_root = self.context.base_test.dialog_utils.current_root()
+        if dialog_root is None:
+            raise ActionFailedError("未找到编辑弹窗", code="DIALOG_NOT_FOUND", url=self.context.base_test.page.url)
 
-        if mismatches:
-            raise AssertionFailedError(
-                "编辑结果校验失败",
-                code="UPDATE_VERIFY_FAILED",
-                context={"criteria": criteria, "mismatches": mismatches, "row": row_snapshot},
-                url=self.context.base_test.page.url,
-            )
+        cur_values = self._read_values(dialog_root, editable_fields)
+        return row_index, cur_values
 
-        return row_index, row_snapshot
+    def _verify_all_changed(
+        self,
+        old_values: Dict[str, str],
+        new_values: Dict[str, str],
+        cur_values: Dict[str, str],
+    ) -> Dict[str, Any]:
+        old_norm = _normalize_map(old_values)
+        cur_norm = _normalize_map(cur_values)
 
+        unchanged_labels = [label for label, old_val in old_norm.items() if cur_norm.get(label, "") == old_val]
+        changed_count = len(old_norm) - len(unchanged_labels)
+        verify = {
+            "total": len(old_norm),
+            "changed": changed_count,
+            "unchanged": len(unchanged_labels),
+            "method": "reopen_edit_dialog",
+        }
+
+        if unchanged_labels:
+            context = {
+                "unchanged_labels": unchanged_labels[:10],
+                "old_values": {k: old_norm.get(k, "") for k in unchanged_labels[:10]},
+                "cur_values": {k: cur_norm.get(k, "") for k in unchanged_labels[:10]},
+                "new_values": {k: new_values.get(k, "") for k in unchanged_labels[:10]},
+                "verify": verify,
+            }
+            err = AssertionError(f"存在未变化字段: {context}")
+            setattr(err, "context", context)
+            raise err
+
+        return verify
+
+    # ---------------- criteria helpers ----------------
     def _build_criteria_from_row(self, row: Dict[str, Any]) -> Dict[str, str]:
-        for key, value in (row or {}).items():
-            if value in (None, ""):
-                continue
-            if _matches_pattern(key):
-                return {key: str(value)}
+        unique_first = self._criteria_by_tokens(row, _UNIQUE_LABEL_TOKENS)
+        if unique_first:
+            return unique_first
+        pattern_match = self._criteria_by_tokens(row, _KEY_PATTERNS)
+        if pattern_match:
+            return pattern_match
         for key, value in (row or {}).items():
             if value not in (None, ""):
                 return {key: str(value)}
         first_key = next(iter(row))
         return {first_key: str(row[first_key])}
+
+    def _criteria_by_tokens(self, row: Dict[str, Any], tokens: Sequence[str]) -> Dict[str, str]:
+        for key, value in (row or {}).items():
+            if value in (None, ""):
+                continue
+            lower_key = (key or "").lower()
+            if any(token.lower() in lower_key for token in tokens):
+                return {key: str(value)}
+        return {}
+
+    @staticmethod
+    def _field_brief(field: FieldMeta) -> Dict[str, Any]:
+        return {
+            "label": field.label,
+            "control_type": field.control_type.value,
+            "required": field.required,
+            "disabled": field.disabled,
+        }
 
 
 __all__ = ["UpdateStage"]

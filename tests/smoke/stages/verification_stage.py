@@ -31,13 +31,16 @@ class VerificationStage(BaseStage):
             elif action == "UPDATE":
                 changes = self._expected_changes()
                 row_index, row_snapshot = self._assert_has_row(criteria)
-                self._assert_row_values(row_snapshot, changes)
+                visible_changes = {k: v for k, v in changes.items() if k in row_snapshot}
+                if visible_changes:
+                    self._assert_row_values(row_snapshot, visible_changes)
                 result = {
                     "summary": "Verification passed for UPDATE",
                     "criteria": criteria,
                     "row_index": row_index,
                     "row_snapshot": row_snapshot,
                     "expected_changes": changes,
+                    "visible_changes": visible_changes,
                 }
             elif action == "DELETE":
                 self._assert_row_not_exists(criteria)
