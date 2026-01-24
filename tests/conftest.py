@@ -6,7 +6,7 @@ conftest.py（最终形态）
 - 构造并注入 ui_utils 的唯一入口对象：
   CapabilityProbe / ElementFinder / Waiter / FormUtils / DialogUtils / QueryPanel / TableUtils / Notification / ReportContext
 - 失败截图与报告落地：唯一入口 pytest_runtest_makereport
-- pytest-html 展示增强：插入 PATH/QUERY/ACTIONS/ARTIFACTS/DATA/FIELDS 等列（健壮性保护）
+- pytest-html 展示增强：仅插入 PATH/QUERY/ACTION 三列（健壮性保护）
 
 禁止项：
 - 不再每用例强制 goto 首页（由 BaseTest.navigate_to / 用例自行控制）
@@ -16,6 +16,7 @@ conftest.py（最终形态）
 import html as html_lib
 import logging
 import os
+import re
 import time
 from typing import Dict, Any, List, Tuple
 
@@ -33,7 +34,6 @@ from utils.paths import sanitize_filename
 from utils.helpers import decode_escaped_unicode
 from utils.reports.report_context import get_report_context
 
-from py.xml import html
 from pytest_html import extras
 
 if os.name == "nt":
@@ -187,15 +187,29 @@ def _user_properties_to_dict(user_properties: List[Tuple[str, str]]) -> Dict[str
     return {key: value for key, value in user_properties}
 
 
+def _th(label: str) -> str:
+    cls = f"col-{label.lower()}"
+    return f"<th class=\"{cls}\" data-column-type=\"text\">{html_lib.escape(label)}</th>"
+
+
+def _td(label: str, value: str) -> str:
+    cls = f"col-{label.lower()}"
+    return f"<td class=\"{cls}\">{html_lib.escape(value)}</td>"
+
+
+def _replace_cell_content(cell: str, content: str) -> str:
+    escaped = html_lib.escape(content)
+    if not isinstance(cell, str):
+        cell = str(cell)
+    return re.sub(r">(.*?)</td>", f">{escaped}</td>", cell, count=1, flags=re.S)
+
+
 def pytest_html_results_table_header(cells):
     # 健壮性：只有 cells 足够长才插入
     if len(cells) >= 2:
-        cells.insert(2, html.th("PATH"))
-        cells.insert(3, html.th("QUERY"))
-        cells.insert(4, html.th("ACTIONS"))
-        cells.insert(5, html.th("ARTIFACTS"))
-        cells.insert(6, html.th("DATA"))
-        cells.insert(7, html.th("FIELDS"))
+        cells.insert(2, _th("PATH"))
+        cells.insert(3, _th("QUERY"))
+        cells.insert(4, _th("ACTION"))
 
 
 def pytest_html_results_table_row(report, cells):
@@ -206,16 +220,13 @@ def pytest_html_results_table_row(report, cells):
     nodeid = decode_escaped_unicode(report.nodeid)
 
     # TEST 列展示 nodeid（路径）
-    cells[1] = html.td(html_lib.escape(nodeid))
+    cells[1] = _replace_cell_content(cells[1], nodeid)
 
     # 插入扩展列（结构满足才插）
     if len(cells) >= 2:
-        cells.insert(2, html.td(html_lib.escape(props.get("PATH", ""))))
-        cells.insert(3, html.td(html_lib.escape(props.get("QUERY", ""))))
-        cells.insert(4, html.td(html_lib.escape(props.get("ACTIONS", ""))))
-        cells.insert(5, html.td(html_lib.escape(props.get("ARTIFACTS", ""))))
-        cells.insert(6, html.td(html_lib.escape(props.get("DATA", ""))))
-        cells.insert(7, html.td(html_lib.escape(props.get("FIELDS", ""))))
+        cells.insert(2, _td("PATH", props.get("PATH", "")))
+        cells.insert(3, _td("QUERY", props.get("QUERY", "")))
+        cells.insert(4, _td("ACTION", props.get("ACTION", "")))
 
 
 # ---------------- 失败截图 + ReportContext 落地（唯一入口） ----------------
@@ -233,7 +244,9 @@ def pytest_runtest_makereport(item, call):
     if rep.failed:
         # 记录失败信息
         try:
-            ctx.add_error(str(rep.longrepr))
+            ctx.set_stage("pytest")
+            if not ctx.errors:
+                ctx.add_error(str(rep.longrepr), reason_code="PYTEST_FAILURE", stage="pytest")
         except Exception:
             pass
 
@@ -251,6 +264,14 @@ def pytest_runtest_makereport(item, call):
 
     # ctx 落地与 pytest-html user_properties 注入（必须 try，避免 hook 影响主流程）
     try:
+        status = "PASSED"
+        if rep.failed:
+            status = "FAILED"
+        elif rep.skipped:
+            status = "SKIPPED"
+        page = item.funcargs.get("page")
+        url = page.url if page is not None else ""
+        ctx.set_final_status(status, duration_s=getattr(rep, "duration", None), url=url)
         ctx.finalize()
         ctx.write_context()
     except Exception as exc:
