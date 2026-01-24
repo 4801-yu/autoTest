@@ -187,16 +187,16 @@ class TableUtils:
         rows = self.get_rows(limit=1)
         return rows[0] if rows else {}
 
-    def find_row(self, match: Dict[str, Any]) -> Optional[int]:
-        """根据列名匹配行。"""
-        rows = self.get_rows()
+    def find_row(self, match: Dict[str, Any], *, contains: bool = False, limit: Optional[int] = None) -> Optional[int]:
+        """根据列名匹配行（支持 contains 匹配）。"""
+        rows = self.get_rows(limit=limit)
         for idx, row in enumerate(rows):
-            if all(row.get(key) == value for key, value in match.items()):
+            if self._row_matches(row, match, contains=contains):
                 if self.report:
-                    self.report.add_step("table.find_row", {"match": match, "index": idx})
+                    self.report.add_step("table.find_row", {"match": match, "index": idx, "contains": contains})
                 return idx
         if self.report:
-            self.report.add_step("table.find_row", {"match": match, "index": None})
+            self.report.add_step("table.find_row", {"match": match, "index": None, "contains": contains})
         return None
 
     def click_row(self, index: int) -> None:
@@ -212,19 +212,59 @@ class TableUtils:
         row.click()
 
     def click_action_in_row(self, index: int, action_text: str) -> None:
-        """点击行内按钮。"""
+        """点击行内按钮（兼容旧接口）。"""
+        self.click_row_action(index, action_text)
+
+    def click_row_action(self, index: int, action_text: str) -> None:
+        """点击行内按钮（支持 contains 匹配）。"""
         row = self._body_rows().nth(index)
-        button = row.locator(
+        if row.count() == 0:
+            raise ElementNotFoundError(
+                f"未找到表格行: {index}",
+                code="TABLE_ROW_NOT_FOUND",
+                context={"index": index},
+                url=self.page.url,
+            )
+
+        exact = row.locator(
             f"xpath=.//button[.//span[normalize-space()='{action_text}'] or normalize-space()='{action_text}']"
         )
-        if button.count() == 0:
+        candidates = exact
+        if candidates.count() == 0:
+            candidates = row.locator(
+                "xpath=.//button["
+                f"contains(normalize-space(),'{action_text}') "
+                f"or .//span[contains(normalize-space(),'{action_text}')]]"
+            )
+
+        if candidates.count() == 0:
             raise ElementNotFoundError(
                 f"未找到行内按钮: {action_text}",
                 code="ROW_ACTION_NOT_FOUND",
                 context={"index": index, "action_text": action_text},
                 url=self.page.url,
             )
-        button.first.click()
+        candidates.first.click()
+
+    def select_row_checkbox(self, index: int) -> None:
+        """勾选行复选框（用于批量删除等）。"""
+        row = self._body_rows().nth(index)
+        if row.count() == 0:
+            raise ElementNotFoundError(
+                f"未找到表格行: {index}",
+                code="TABLE_ROW_NOT_FOUND",
+                context={"index": index},
+                url=self.page.url,
+            )
+        checkbox = row.locator("input[type='checkbox'], [role='checkbox']")
+        if checkbox.count() == 0:
+            raise ElementNotFoundError(
+                "未找到行复选框",
+                code="ROW_CHECKBOX_NOT_FOUND",
+                context={"index": index},
+                url=self.page.url,
+            )
+        checkbox.first.click()
 
     def assert_row_equals(self, index: int, expected: Dict[str, Any]) -> None:
         """断言行数据与期望一致。"""
@@ -518,3 +558,26 @@ class TableUtils:
                 url=self.page.url,
             )
         return resolved
+
+    def _row_matches(self, row: Dict[str, Any], match: Dict[str, Any], *, contains: bool) -> bool:
+        if not match:
+            return False
+        for key, expected in match.items():
+            exp = self._normalize_value(expected)
+            act = self._normalize_value(row.get(key, ""))
+            if contains:
+                if exp and exp not in act:
+                    return False
+            else:
+                if exp != act:
+                    return False
+        return True
+
+    @staticmethod
+    def _normalize_value(value: Any) -> str:
+        if value is None:
+            return ""
+        if isinstance(value, (list, tuple, set)):
+            return ",".join([TableUtils._normalize_value(item) for item in value])
+        text = " ".join(str(value).split()).strip()
+        return text

@@ -1,0 +1,64 @@
+from __future__ import annotations
+
+from typing import Any, Dict, Iterable, List
+
+from ..events.event_types import EventType
+from .base_stage import BaseStage
+
+
+class CapabilityStage(BaseStage):
+    def __init__(self) -> None:
+        super().__init__(name="capability", description="Probe page capabilities")
+
+    def _execute_impl(self) -> Dict[str, Any]:
+        base_test = self.context.base_test
+        try:
+            base_test.waiter.page_ready(timeout_ms=15000)
+        except Exception:
+            pass
+
+        visible_buttons = self._collect_visible_buttons()
+
+        capabilities = {
+            "query": self._has_any(visible_buttons, ["查询", "搜索", "检索"]),
+            "reset": self._has_any(visible_buttons, ["重置", "清空"]),
+            "create": self._has_any(visible_buttons, ["新增", "新建", "添加", "创建"]),
+            "update": self._has_any(visible_buttons, ["编辑", "修改", "更新"]),
+            "edit": self._has_any(visible_buttons, ["编辑"]),
+            "delete": self._has_any(visible_buttons, ["删除", "移除"]),
+            "batch_delete": self._has_any(visible_buttons, ["批量删除", "批量移除"]),
+            "import": self._has_any(visible_buttons, ["导入"]),
+            "export": self._has_any(visible_buttons, ["导出"]),
+        }
+
+        self.context.set_capabilities(capabilities)
+
+        payload = {"summary": "Capabilities probed", "capabilities": capabilities, "visible_buttons": visible_buttons}
+        self._emit(EventType.CAPABILITIES_PROBED, payload)
+        return payload
+
+    def _collect_visible_buttons(self) -> List[str]:
+        page = self.context.base_test.page
+        locator = page.locator("button:visible, .el-button:visible, .ant-btn:visible")
+        texts = locator.all_text_contents() if locator.count() > 0 else []
+        normalized: List[str] = []
+        seen = set()
+        for text in texts:
+            value = " ".join((text or "").split()).strip()
+            if not value or value in seen:
+                continue
+            seen.add(value)
+            normalized.append(value)
+        return normalized
+
+    @staticmethod
+    def _has_any(buttons: Iterable[str], aliases: List[str]) -> bool:
+        normalized_buttons = [b.replace(" ", "") for b in buttons]
+        for alias in aliases:
+            target = alias.replace(" ", "")
+            if any(target in btn for btn in normalized_buttons):
+                return True
+        return False
+
+
+__all__ = ["CapabilityStage"]

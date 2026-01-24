@@ -1,0 +1,108 @@
+from __future__ import annotations
+
+from typing import Any, Dict, Tuple
+
+from utils.helpers import AssertionFailedError
+from utils.ui.asserts.table_asserts import normalize_table_value
+
+from ..events.event_handlers import build_error_payload
+from ..events.event_types import EventType
+from .base_stage import BaseStage
+
+
+class VerificationStage(BaseStage):
+    def __init__(self) -> None:
+        super().__init__(name="verification", description="Verify action result")
+
+    def _execute_impl(self) -> Dict[str, Any]:
+        action = self.context.action
+        criteria = self._criteria()
+        self._emit(EventType.VERIFICATION_STARTED, {"action": action, "criteria": criteria})
+
+        try:
+            if action == "CREATE":
+                row_index, row_snapshot = self._assert_has_row(criteria)
+                result = {
+                    "summary": "Verification passed for CREATE",
+                    "criteria": criteria,
+                    "row_index": row_index,
+                    "row_snapshot": row_snapshot,
+                }
+            elif action == "UPDATE":
+                changes = self._expected_changes()
+                row_index, row_snapshot = self._assert_has_row(criteria)
+                self._assert_row_values(row_snapshot, changes)
+                result = {
+                    "summary": "Verification passed for UPDATE",
+                    "criteria": criteria,
+                    "row_index": row_index,
+                    "row_snapshot": row_snapshot,
+                    "expected_changes": changes,
+                }
+            elif action == "DELETE":
+                self._assert_row_not_exists(criteria)
+                result = {"summary": "Verification passed for DELETE", "criteria": criteria}
+            else:
+                result = {"summary": f"No verification required for {action}", "criteria": criteria}
+        except Exception as exc:  # noqa: BLE001 - 需要显式事件上报
+            payload = build_error_payload(exc, default_code="VERIFICATION_FAILED")
+            self._emit(EventType.VERIFICATION_FAILED, {"action": action, "criteria": criteria, "error": payload})
+            raise
+
+        self._emit(EventType.VERIFICATION_COMPLETED, {"action": action, **result})
+        return result
+
+    def _criteria(self) -> Dict[str, str]:
+        criteria = self.context.verification_data.get("criteria") if self.context.verification_data else None
+        if criteria:
+            return {k: str(v) for k, v in criteria.items()}
+        return {}
+
+    def _expected_changes(self) -> Dict[str, Any]:
+        changes = self.context.verification_data.get("expected_changes") if self.context.verification_data else None
+        if changes:
+            return dict(changes)
+        update_result = self.context.stage_results.get("update", {}).get("result", {})
+        return dict(update_result.get("changes") or {})
+
+    def _assert_has_row(self, criteria: Dict[str, str]) -> Tuple[int, Dict[str, Any]]:
+        table = self.context.base_test.table_utils
+        row_index = table.find_row(criteria, contains=True, limit=50)
+        if row_index is None:
+            raise AssertionFailedError(
+                "表格未找到目标行",
+                code="VERIFY_ROW_NOT_FOUND",
+                context={"criteria": criteria},
+                url=self.context.base_test.page.url,
+            )
+        rows = table.get_rows(limit=row_index + 1)
+        row_snapshot = rows[row_index] if row_index < len(rows) else {}
+        return row_index, row_snapshot
+
+    def _assert_row_values(self, row: Dict[str, Any], expected: Dict[str, Any]) -> None:
+        mismatches: Dict[str, Dict[str, str]] = {}
+        for key, value in expected.items():
+            exp = normalize_table_value(value)
+            act = normalize_table_value(row.get(key, ""))
+            if exp and exp not in act:
+                mismatches[key] = {"expected_contains": exp, "actual": act}
+        if mismatches:
+            raise AssertionFailedError(
+                "表格值校验失败",
+                code="VERIFY_ROW_VALUE_FAILED",
+                context={"mismatches": mismatches, "row": row},
+                url=self.context.base_test.page.url,
+            )
+
+    def _assert_row_not_exists(self, criteria: Dict[str, str]) -> None:
+        table = self.context.base_test.table_utils
+        if table.find_row(criteria, contains=True, limit=50) is not None:
+            raise AssertionFailedError(
+                "表格仍存在目标行",
+                code="VERIFY_ROW_STILL_EXISTS",
+                context={"criteria": criteria},
+                url=self.context.base_test.page.url,
+            )
+
+
+__all__ = ["VerificationStage"]

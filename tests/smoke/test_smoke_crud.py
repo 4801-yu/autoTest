@@ -1,71 +1,65 @@
 from __future__ import annotations
 
+import warnings
+from typing import List, Tuple
+
 import pytest
 
 from tests.test_base import BaseTest
-from config.settings import settings
-from flows.smoke_flow import SmokeFlow, SmokePageResult
-from utils.data.permission import PageSpec
 from utils.data import data_registry
+from utils.data.permission import PageSpec
 from utils.helpers import write_json
-from utils.paths import sanitize_filename
-from utils.logger import get_logger
 
-logger = get_logger("SmokeMainPaths")
-
-
-def _ids(spec: PageSpec) -> str:
-    return "  ".join(spec.menu_path)
+from .events.event_bus import EventBus
+from .orchestrators.smoke_orchestrator import SmokeOrchestrator
+from .reporting.auto_reporter import AutoReporter
+from .reporting.evidence_collector import EvidenceCollector
 
 
-def _load_specs() -> list[PageSpec]:
+def _load_specs() -> List[PageSpec]:
     return data_registry.permission.pages()
 
 
+def _action_cases() -> List[Tuple[PageSpec, str]]:
+    cases: List[Tuple[PageSpec, str]] = []
+    for spec in _load_specs():
+        actions = list(spec.actions or []) or ["查询"]
+        for action in actions:
+            cases.append((spec, action))
+    return cases
+
+
+def _case_id(case: Tuple[PageSpec, str]) -> str:
+    spec, action = case
+    menu = " > ".join(spec.menu_path)
+    return f"{menu} :: {action}"
+
+
 class TestSmokeCrud(BaseTest):
-    """
-    全站健康检查（快速反馈）：
-    - permission-tree 全页面
-    - CRUDQ 正常流（按权限声明；UI 找不到入口记 soft-fail，不中断全局）
-    """
     LOGIN_REQUIRED = False
 
-    @pytest.mark.parametrize("spec", _load_specs(), ids=_ids)
-    def test_smoke_page(self, spec: PageSpec, report_ctx):
+    @pytest.mark.parametrize("case", _action_cases(), ids=_case_id)
+    def test_smoke_action(self, case: Tuple[PageSpec, str], report_ctx):
+        spec, action = case
+
         display_name = " > ".join(spec.menu_path)
         report_ctx.set_display_name(display_name)
-        report_ctx.set_paths(display_name, spec.query_path)
-        report_ctx.set_actions(spec.actions)
 
-        flow = SmokeFlow(self)
-        result: SmokePageResult = flow.run_page(spec, soft_fail=True)
-        report_ctx.set_capabilities(result.capabilities)
-        report_ctx.add_data(result.generated_data)
-        report_ctx.add_fields("form", result.fields.get("form", []))
+        event_bus = EventBus()
+        AutoReporter(report_ctx).connect(event_bus)
+        EvidenceCollector(self, report_ctx, event_bus).connect()
 
-        # 落盘（便于排查）
-        out_dir = settings.RESULTS_DIR / "smoke"
-        out_dir.mkdir(parents=True, exist_ok=True)
-        safe_name = sanitize_filename(spec.full_menu or spec.menu_path[-1])
-        file = out_dir / f"{safe_name}_smoke.json"
-        write_json(file, result.__dict__)
+        orchestrator = SmokeOrchestrator(self, event_bus=event_bus)
+        result = orchestrator.execute(spec, action, soft_fail=True)
 
-        # 规则：硬错误直接 fail；soft-fail 只记录不 fail
-        if result.errors:
-            for err in result.errors:
-                report_ctx.add_error(err)
-            pytest.fail(f"{result.page} 执行失败: {result.errors} | soft={result.soft_fails}")
+        report_ctx.ensure_artifacts_dir()
+        result_path = report_ctx.artifacts_dir / "result.json"
+        write_json(result_path, result)
+        report_ctx.add_artifact(result_path, kind="result", label="result.json")
+        result.setdefault("artifacts", []).append({"path": str(result_path), "kind": "result", "label": "result.json"})
 
-        # 你也可以选择：soft-fail 计入 pytest 警告（不失败）
-        if result.soft_fails:
-            for sf in result.soft_fails:
-                report_ctx.add_soft_fail(sf)
-            logger.warning(f"{result.page} soft-fail: {result.soft_fails}")
-
-        try:
-            table = self.page.locator(".vxe-table, .el-table, table").first
-            if table.count() > 0 and table.is_visible():
-                columns = self.table_utils.get_headers()
-                report_ctx.add_fields("table", [col.name for col in columns])
-        except Exception:
-            pass
+        final_status = result.get("final_status")
+        if final_status == "FAILED":
+            pytest.fail(f"{display_name}::{action} failed: {result.get('errors')}")
+        if final_status == "SOFT_FAIL":
+            warnings.warn(f"SOFT_FAIL: {display_name}::{action} -> {result.get('errors')}")
