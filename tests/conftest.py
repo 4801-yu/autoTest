@@ -33,13 +33,25 @@ from utils.paths import sanitize_filename
 from utils.helpers import decode_escaped_unicode
 from utils.reports.report_context import get_report_context
 
-from py.xml import html
 from pytest_html import extras
 
 if os.name == "nt":
     os.environ.setdefault("PYTHONUTF8", "1")
 
 logger = get_logger("conftest")
+
+
+class _Html:
+    @staticmethod
+    def th(content: str) -> str:
+        return f"<th>{content}</th>"
+
+    @staticmethod
+    def td(content: str) -> str:
+        return f"<td>{content}</td>"
+
+
+html = _Html()
 
 # 确保 FileHandler 编码为 utf-8（Windows 兼容）
 for handler in logging.getLogger().handlers:
@@ -127,24 +139,26 @@ def login_page(page, finder) -> LoginPage:
 
 
 @pytest.fixture(scope="function", autouse=True)
-def inject_page_objects(
-    request,
-    page,
-    probe,
-    finder,
-    waiter,
-    form_utils,
-    dialog_utils,
-    table_utils,
-    query_panel,
-    notification,
-    login_page,
-    report_ctx,
-):
+def inject_page_objects(request):
     """
-    class-based tests 注入对象（最终形态入口）
+    class-based tests 注入对象（最终形态入口）。
+
+    注意：仅在 request.cls 存在时才拉起浏览器相关 fixture，
+    以便纯逻辑单测可以在无浏览器环境下执行。
     """
     if request.cls is not None:
+        page = request.getfixturevalue("page")
+        probe = request.getfixturevalue("probe")
+        finder = request.getfixturevalue("finder")
+        waiter = request.getfixturevalue("waiter")
+        form_utils = request.getfixturevalue("form_utils")
+        dialog_utils = request.getfixturevalue("dialog_utils")
+        table_utils = request.getfixturevalue("table_utils")
+        query_panel = request.getfixturevalue("query_panel")
+        notification = request.getfixturevalue("notification")
+        login_page = request.getfixturevalue("login_page")
+        report_ctx = request.getfixturevalue("report_ctx")
+
         request.cls.page = page
         request.cls.probe = probe
         request.cls.finder = finder
@@ -192,10 +206,11 @@ def pytest_html_results_table_header(cells):
     if len(cells) >= 2:
         cells.insert(2, html.th("PATH"))
         cells.insert(3, html.th("QUERY"))
-        cells.insert(4, html.th("ACTIONS"))
+        cells.insert(4, html.th("ACTION"))
         cells.insert(5, html.th("ARTIFACTS"))
         cells.insert(6, html.th("DATA"))
         cells.insert(7, html.th("FIELDS"))
+        cells.insert(8, html.th("STAGES"))
 
 
 def pytest_html_results_table_row(report, cells):
@@ -212,10 +227,11 @@ def pytest_html_results_table_row(report, cells):
     if len(cells) >= 2:
         cells.insert(2, html.td(html_lib.escape(props.get("PATH", ""))))
         cells.insert(3, html.td(html_lib.escape(props.get("QUERY", ""))))
-        cells.insert(4, html.td(html_lib.escape(props.get("ACTIONS", ""))))
+        cells.insert(4, html.td(html_lib.escape(props.get("ACTION", ""))))
         cells.insert(5, html.td(html_lib.escape(props.get("ARTIFACTS", ""))))
         cells.insert(6, html.td(html_lib.escape(props.get("DATA", ""))))
         cells.insert(7, html.td(html_lib.escape(props.get("FIELDS", ""))))
+        cells.insert(8, html.td(html_lib.escape(props.get("STAGES", ""))))
 
 
 # ---------------- 失败截图 + ReportContext 落地（唯一入口） ----------------
