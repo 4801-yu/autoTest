@@ -31,7 +31,7 @@ class EventType(str, Enum):
     REPORT_READY = "REPORT_READY"
 
 
-@dataclass(slots=True)
+@dataclass()
 class Event:
     type: EventType
     data: Dict[str, Any] = field(default_factory=dict)

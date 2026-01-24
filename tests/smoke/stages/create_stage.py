@@ -1,201 +1,234 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any, Dict, Iterable, List, Sequence, Tuple
-import random
-import re
+from typing import Any, Dict, List, Optional
 
 from utils.helpers import ActionFailedError, AssertionFailedError
 from utils.ui.form_utils import ControlType, FieldMeta
 
-from ..events.event_handlers import build_error_payload
 from .base_stage import BaseStage
 
 
-_KEY_PATTERNS = ["编码", "名称", "单号", "编号", "code", "name"]
-_SELECT_TYPES = {
-    ControlType.SELECT,
-    ControlType.DICT_SELECT,
-    ControlType.TREE_SELECT,
-    ControlType.REMOTE_SELECT,
-    ControlType.RADIO,
-    ControlType.CHECKBOX,
-}
-_INPUT_TYPES = {ControlType.INPUT, ControlType.JSON_INPUT}
-
-
-def _ts() -> str:
-    return datetime.now().strftime("%H%M%S")
-
-
-def _now_date() -> str:
-    return datetime.now().strftime("%Y-%m-%d")
-
-
 class CreateStage(BaseStage):
+    """
+    Create 闭环（对齐旧 SmokeFlow 行为）：
+    - 数据生成：auto_{label}_{HHMMSS}（避免重复，便于定位）
+    - 控件探测/填充：完全沿用旧逻辑的 ControlType 分支 + strict=False
+    - item_index：优先按 form-item 索引定位 content 并调用 fill_content
+    - UPLOAD：记录并跳过
+    - 单字段失败：允许跳过（不强制中断），只要最终 filled 非空即可
+    - criteria：优先 编码/名称/单号/编号，取 1~2 个；否则取第一个字段
+    """
+
     def __init__(self) -> None:
-        super().__init__(name="create", description="Create a new record")
+        super().__init__("create", "执行新增动作闭环（与旧逻辑一致）")
 
     def _execute_impl(self) -> Dict[str, Any]:
-        if not self.context.capabilities.get("create"):
+        base_test = self.context.base_test
+
+        # 1) 能力检查（与旧逻辑一致：create capability 缺失直接 fail/skip 由上层决定）
+        if not self.context.capabilities.get("create", False):
             raise ActionFailedError(
-                "页面不支持新增",
+                "新增按钮不存在",
                 code="CAPABILITY_MISSING",
-                context={"capabilities": self.context.capabilities},
-                url=self.context.base_test.page.url,
+                context={"action": "CREATE"},
+                url=base_test.page.url,
             )
 
-        self._emit_action_executing("CREATE", summary="Open create dialog")
-        self._click_create_button()
+        # 2) 点击新增
+        base_test.finder.button("新增").click()
 
-        dialog_root = self.context.base_test.dialog_utils.current_root()
+        # 3) 打开弹窗并填充（旧逻辑）
+        dialog_root = base_test.dialog_utils.current_root()
         if dialog_root is None:
-            raise ActionFailedError("未找到新增弹窗", code="DIALOG_NOT_FOUND", url=self.context.base_test.page.url)
+            raise AssertionError("未找到弹窗容器（Dialog root）")
 
-        fields = self.context.base_test.form_utils.extract_fields(dialog_root)
-        self._emit_fields_extracted("form", [self._field_brief(f) for f in fields])
+        filled = self._open_dialog_and_fill(dialog_root)
 
-        filled_data = self._fill_fields(dialog_root, fields)
-        if not filled_data:
-            raise ActionFailedError("无法生成表单数据", code="FORM_FILL_EMPTY", url=self.context.base_test.page.url)
+        # 事件：表单字段（旧版 fields["form"] 的精神）
+        self._emit_fields_extracted("form", list(filled.keys()))
+        self._emit_data_generated(filled)
 
-        self._emit_data_generated(filled_data)
-        self.context.set_generated_data({"create_filled": filled_data})
-
-        ok, message = self.context.base_test.submit_dialog(wait_refresh=True)
+        # 4) 提交
+        ok, msg = base_test.submit_dialog(title="新增", wait_refresh=True)
         if not ok:
-            raise ActionFailedError(
-                "提交新增失败",
-                code="CREATE_SUBMIT_FAILED",
-                context={"message": message},
-                url=self.context.base_test.page.url,
-            )
+            raise AssertionError(f"提交失败: {msg}")
 
-        criteria = self._build_criteria(filled_data)
-        row_index, row_snapshot = self._find_created_row(criteria)
-        if row_index is None:
-            raise AssertionFailedError(
-                "新增后未找到目标行",
-                code="CREATE_ROW_NOT_FOUND",
-                context={"criteria": criteria},
-                url=self.context.base_test.page.url,
-            )
+        # 5) 等待与页面就绪（尽量不强依赖，保持旧逻辑容错）
+        try:
+            base_test.waiter.refresh_complete(timeout_ms=20000)
+        except Exception:
+            pass
+        try:
+            base_test.waiter.page_ready(timeout_ms=15000)
+        except Exception:
+            pass
+        try:
+            base_test.waiter.loading_gone(timeout_ms=12000)
+        except Exception:
+            pass
+        try:
+            base_test.waiter.table_ready(timeout_ms=12000)
+        except Exception:
+            pass
 
-        primary_keys = self._primary_keys_from_data(filled_data, criteria)
-        self.context.verification_data.update({"criteria": criteria, "primary_keys": primary_keys})
-        self.context.set_generated_data({"primary_keys": primary_keys, "criteria": criteria})
+        # 6) criteria 与表格定位（旧逻辑）
+        criteria = self._pick_row_criteria(filled)
+        row_index = self._assert_row_exists(criteria)
 
         result = {
-            "summary": "Create succeeded",
-            "filled_data": filled_data,
+            "filled_data": filled,
             "criteria": criteria,
             "row_index": row_index,
-            "row_snapshot": row_snapshot,
-            "primary_keys": primary_keys,
+            "primary_keys": [{"key": k, "value": str(v)} for k, v in criteria.items()][:3],
         }
+
+        # 事件：动作完成
         self._emit_action_completed("CREATE", result, status="PASSED")
         return result
 
-    def _click_create_button(self) -> None:
-        finder = self.context.base_test.finder
-        aliases = ["新增", "新建", "添加", "创建"]
-        last_error: Exception | None = None
-        for alias in aliases:
-            try:
-                button = finder.button(alias)
-                button.click()
-                return
-            except Exception as exc:  # noqa: BLE001 - 尝试多个候选
-                last_error = exc
-                continue
-        raise ActionFailedError(
-            "未找到新增按钮",
-            code="CREATE_BUTTON_NOT_FOUND",
-            context={"aliases": aliases, "error": str(last_error) if last_error else ""},
-            url=self.context.base_test.page.url,
-        )
+    # ----------------------------
+    # 旧版对齐：value 生成
+    # ----------------------------
+    def _gen_value(self, label: str) -> str:
+        # 完全对齐旧 SmokeFlow：auto_{label}_{HHMMSS}
+        suffix = datetime.now().strftime("%H%M%S")
+        safe_label = (label or "").strip()
+        return f"auto_{safe_label}_{suffix}"
 
-    def _fill_fields(self, dialog_root, fields: Sequence[FieldMeta]) -> Dict[str, Any]:
+    # ----------------------------
+    # 旧版对齐：criteria 选择
+    # ----------------------------
+    def _pick_row_criteria(self, filled: Dict[str, Any]) -> Dict[str, str]:
+        keys = list(filled.keys())
+        pri = [k for k in keys if any(x in k for x in ["编码", "名称", "单号", "编号"])]
+        use = pri[:2] if pri else keys[:1]
+        crit: Dict[str, str] = {}
+        for k in use:
+            v = filled.get(k)
+            if v is None or v == "":
+                continue
+            crit[k] = str(v)
+        return crit
+
+    def _assert_row_exists(self, criteria: Dict[str, str]) -> int:
+        idx = self.context.base_test.table_utils.find_row(criteria)
+        if idx is None:
+            raise AssertionFailedError(
+                f"新增后未在表格找到行: {criteria}",
+                code="CREATE_ASSERT_FAILED",
+                context={"criteria": criteria},
+                url=self.context.base_test.page.url,
+            )
+        return idx
+
+    # ----------------------------
+    # 旧版对齐：填充逻辑（ControlType + strict=False + item_index）
+    # ----------------------------
+    def _open_dialog_and_fill(self, dialog_root) -> Dict[str, Any]:
+        t = self.context.base_test
+        report_ctx = getattr(t, "report_ctx", None)
+
         filled: Dict[str, Any] = {}
-        ordered = sorted(fields, key=lambda f: (not f.required, f.disabled, f.label))
-        for field in ordered:
+        fields = t.form_utils.extract_fields(dialog_root)
+
+        for field in fields:
             if field.disabled:
                 continue
-            if field.control_type == ControlType.UPLOAD:
-                self.context.add_warning("跳过上传字段", {"field": field.label})
+
+            try:
+                control_type = field.control_type
+                value: Any
+
+                if control_type in (ControlType.INPUT, ControlType.JSON_INPUT):
+                    value = self._gen_value(field.label)
+                elif control_type == ControlType.NUMBER_INPUT:
+                    value = 1
+                elif control_type == ControlType.DATE_PICKER:
+                    value = datetime.now().strftime("%Y-%m-%d")
+                elif control_type == ControlType.SWITCH:
+                    value = True
+                elif control_type in (ControlType.RADIO, ControlType.CHECKBOX):
+                    value = "__AUTO_FIRST__"
+                elif control_type in (
+                    ControlType.SELECT,
+                    ControlType.DICT_SELECT,
+                    ControlType.TREE_SELECT,
+                    ControlType.REMOTE_SELECT,
+                ):
+                    value = "__AUTO_FIRST__"
+                elif control_type == ControlType.UPLOAD:
+                    # 旧逻辑：记录并跳过
+                    if report_ctx:
+                        report_ctx.add_step(
+                            "form.fill.skip",
+                            {
+                                "label": field.label,
+                                "control_type": control_type.value,
+                                "reason": "upload_skip",
+                            },
+                        )
+                    continue
+                else:
+                    value = self._gen_value(field.label)
+
+                # item_index 分支：完全对齐旧逻辑
+                actual: Any
+                item_index: Optional[int] = None
+                if getattr(field, "raw_selectors", None) and field.raw_selectors.get("item_index") is not None:
+                    try:
+                        item_index = int(field.raw_selectors["item_index"])
+                    except (TypeError, ValueError):
+                        item_index = None
+
+                if item_index is not None:
+                    items = dialog_root.locator(".el-form-item:visible, .ant-form-item:visible, .form-item:visible")
+                    if items.count() > item_index:
+                        item = items.nth(item_index)
+                        content = item.locator(".el-form-item__content, .ant-form-item-control, .form-item__content")
+                        if content.count() > 0:
+                            actual = t.form_utils.fill_content(
+                                content.first,
+                                value,
+                                control_type=control_type,
+                            )
+                        else:
+                            actual = t.form_utils.fill(dialog_root, field.label, value, strict=False)
+                    else:
+                        actual = t.form_utils.fill(dialog_root, field.label, value, strict=False)
+                else:
+                    actual = t.form_utils.fill(dialog_root, field.label, value, strict=False)
+
+                filled[field.label] = actual
+
+                if report_ctx:
+                    report_ctx.add_step(
+                        "form.fill.result",
+                        {
+                            "label": field.label,
+                            "control_type": control_type.value,
+                            "value": actual,
+                        },
+                    )
+
+            except Exception as exc:
+                # 旧逻辑：不强行中断，允许跳过复杂控件/展示字段
+                if report_ctx:
+                    report_ctx.add_step(
+                        "form.fill.result",
+                        {
+                            "label": field.label,
+                            "control_type": field.control_type.value,
+                            "value": "",
+                            "error": str(exc),
+                        },
+                    )
                 continue
 
-            value = self._generate_value(field)
-            try:
-                actual = self.context.base_test.form_utils.fill(dialog_root, field.label, value, strict=False)
-                filled[field.label] = actual
-            except Exception as exc:  # noqa: BLE001 - 允许跳过复杂字段
-                payload = build_error_payload(exc, default_code="FORM_FILL_FAILED")
-                self.context.add_warning("字段填充失败，已跳过", {"field": field.label, "error": payload})
-                continue
+        if not filled:
+            raise AssertionError("无法生成表单数据（可填字段为空或全部填充失败）")
 
         return filled
-
-    def _generate_value(self, field: FieldMeta) -> Any:
-        if field.control_type in _INPUT_TYPES:
-            return f"auto_{_ts()}"
-        if field.control_type in _SELECT_TYPES:
-            return "__AUTO_FIRST__"
-        if field.control_type == ControlType.NUMBER_INPUT:
-            return random.randint(1, 100)
-        if field.control_type == ControlType.DATE_PICKER:
-            return _now_date()
-        if field.control_type == ControlType.SWITCH:
-            return True
-        return f"auto_{_ts()}"
-
-    def _build_criteria(self, filled_data: Dict[str, Any]) -> Dict[str, str]:
-        for key, value in filled_data.items():
-            if self._matches_pattern(key):
-                return {key: str(value)}
-        first_key = next(iter(filled_data))
-        return {first_key: str(filled_data[first_key])}
-
-    def _find_created_row(self, criteria: Dict[str, str]) -> Tuple[int | None, Dict[str, Any]]:
-        table = self.context.base_test.table_utils
-        row_match = table.find_row(criteria, timeout_ms=6000)
-        if row_match is None:
-            row_match = table.find_row(criteria, contains=True, limit=50, timeout_ms=8000)
-        if row_match is None:
-            return None, {}
-        row_index, row_snapshot = row_match
-        rows = table.get_rows(limit=row_index + 1)
-        if row_index < len(rows):
-            row_snapshot = rows[row_index]
-        return row_index, row_snapshot
-
-    def _primary_keys_from_data(self, filled_data: Dict[str, Any], criteria: Dict[str, str]) -> List[Dict[str, str]]:
-        keys: List[Dict[str, str]] = []
-        for key, value in filled_data.items():
-            if not value:
-                continue
-            if self._matches_pattern(key) or key in criteria:
-                keys.append({"key": key, "value": str(value)})
-            if len(keys) >= 3:
-                break
-        if not keys:
-            for key, value in criteria.items():
-                keys.append({"key": key, "value": str(value)})
-        return keys[:3]
-
-    @staticmethod
-    def _matches_pattern(label: str) -> bool:
-        lower = (label or "").lower()
-        return any(pat.lower() in lower for pat in _KEY_PATTERNS)
-
-    @staticmethod
-    def _field_brief(field: FieldMeta) -> Dict[str, Any]:
-        return {
-            "label": field.label,
-            "required": field.required,
-            "control_type": field.control_type.value,
-            "disabled": field.disabled,
-        }
 
 
 __all__ = ["CreateStage"]

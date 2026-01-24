@@ -20,18 +20,6 @@
                     "path": "/material/list"
                   },
                   {
-                    "menuName": "新增",
-                    "path": "/material/save"
-                  },
-                  {
-                    "menuName": "导入",
-                    "path": "/material/import"
-                  },
-                  {
-                    "menuName": "导出",
-                    "path": "/material/export"
-                  },
-                  {
                     "menuName": "批量删除",
                     "path": "/material/deleteBatch"
                   },

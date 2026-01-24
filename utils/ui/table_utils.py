@@ -255,8 +255,70 @@ class TableUtils:
         row.click()
 
     def click_action_in_row(self, index: int, action_text: str) -> None:
-        """点击行内按钮（兼容旧接口）。"""
-        self.click_row_action(index, action_text)
+        """
+        点击行内按钮（支持 vxe fixed-right 操作列）。
+        """
+        if self.probe.is_vxe_table():
+            main_row = self._body_rows().nth(index)
+            if main_row.count() == 0:
+                raise ElementNotFoundError(
+                    f"未找到表格行: {index}",
+                    code="TABLE_ROW_NOT_FOUND",
+                    context={"index": index},
+                    url=self.page.url,
+                )
+
+            # vxe 主表行具备 rowid，用于定位 fixed-right 对应行
+            rowid = main_row.get_attribute("rowid") or ""
+            # fixed-right 操作列区域
+            fixed_wrapper = self.page.locator(
+                ".vxe-table--main-wrapper .vxe-table--body-wrapper.fixed-right--wrapper tbody"
+            )
+            if fixed_wrapper.count() > 0 and rowid:
+                fixed_row = fixed_wrapper.locator(f"tr[rowid='{rowid}']")
+                # 先按文本“编辑”找按钮
+                btn = fixed_row.locator(
+                    f"xpath=.//button[.//span[normalize-space()='{action_text}'] or normalize-space()='{action_text}']"
+                )
+                if btn.count() > 0:
+                    btn.first.click()
+                    return
+
+                # 再按 data-test（许多页面会给 /xxx/edit）
+                btn2 = fixed_row.locator(
+                    "css=button[data-test*='/edit'], button[data-test*='edit']"
+                ).filter(has_text=action_text)
+                if btn2.count() > 0:
+                    btn2.first.click()
+                    return
+
+            # fallback：如果页面没有 fixed-right（或 rowid 不可用），仍尝试在当前行内找
+            btn_fallback = main_row.locator(
+                f"xpath=.//button[.//span[normalize-space()='{action_text}'] or normalize-space()='{action_text}']"
+            )
+            if btn_fallback.count() == 0:
+                raise ElementNotFoundError(
+                    f"未找到行内按钮: {action_text}",
+                    code="ROW_ACTION_NOT_FOUND",
+                    context={"index": index, "action_text": action_text, "rowid": rowid},
+                    url=self.page.url,
+                )
+            btn_fallback.first.click()
+            return
+
+        # 非 vxe：保持原逻辑
+        row = self._body_rows().nth(index)
+        button = row.locator(
+            f"xpath=.//button[.//span[normalize-space()='{action_text}'] or normalize-space()='{action_text}']"
+        )
+        if button.count() == 0:
+            raise ElementNotFoundError(
+                f"未找到行内按钮: {action_text}",
+                code="ROW_ACTION_NOT_FOUND",
+                context={"index": index, "action_text": action_text},
+                url=self.page.url,
+            )
+        button.first.click()
 
     def click_row_action(self, index: int, action_text: str) -> None:
         """点击行内按钮（仅做定位与点击）。"""
@@ -392,24 +454,14 @@ class TableUtils:
         )
 
     def _body_rows(self) -> Locator:
-        """定位表格行（避免 fixed 重复）。"""
+        """定位表格行。"""
         if self.probe.is_vxe_table():
-            # 只取主表体（main-wrapper 下 body--wrapper），避免 fixed-left/right 的重复 rows
+            # 仅取主表 body（body--wrapper），排除 fixed-right/fixed-left 的 wrapper
             return self.page.locator(
-                ".vxe-table--main-wrapper "
-                ".vxe-table--body-wrapper.body--wrapper "
-                "tbody tr[rowid]"
+                ".vxe-table--main-wrapper .vxe-table--body-wrapper.body--wrapper tbody tr"
             )
-
-        # Element UI：主 tbody
-        # Ant：主滚动区域 tbody（避免 fixed-left/right 副表）
-        # Native：兜底
         return self.page.locator(
-            ".el-table__body-wrapper tbody tr.el-table__row, "
-            ".el-table__body-wrapper tbody tr, "
-            ".ant-table-container .ant-table-body tbody tr, "
-            ".ant-table-tbody tr, "
-            "table tbody tr"
+            ".el-table__body-wrapper tbody tr, .ant-table-tbody tr, table tbody tr"
         )
 
     # ---------------------------

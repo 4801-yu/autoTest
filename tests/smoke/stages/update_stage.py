@@ -74,6 +74,19 @@ def _primary_keys_from_criteria(criteria: Dict[str, str]) -> List[Dict[str, str]
 
 
 class UpdateStage(BaseStage):
+    """
+    编辑逻辑（按你的最新要求）：
+      - 表格有数据：点击第一行“编辑”，打开 dialog
+      - 读取每个控件当前值，根据控件类型做“增量修改”，保证与原值不同：
+          * 文本类：原值后拼接 "-U"
+          * 日期类：+1 天
+          * 数字类：+1
+          * Switch：取反
+          * Select/Radio/Checkbox：选“下一个”（__AUTO_NEXT__）
+      - 提交保存
+      - 重新打开编辑 dialog 回读，断言所有字段都发生变化（与旧值不同）
+    """
+
     def __init__(self) -> None:
         super().__init__(name="update", description="Update an existing record")
 
@@ -112,7 +125,10 @@ class UpdateStage(BaseStage):
 
         self._emit_fields_extracted("form_editable", [self._field_brief(field) for field, _ in editable_fields])
 
+        # 读取旧值
         old_values = self._read_values(dialog_root, editable_fields)
+
+        # 基于旧值做“增量修改”（不清空）
         new_values = self._fill_all_fields(dialog_root, editable_fields, old_values)
 
         payload = {"update_old_values": old_values, "update_changes": new_values}
@@ -127,6 +143,8 @@ class UpdateStage(BaseStage):
         self._wait_after_submit()
 
         reopen_index, cur_values = self._reopen_and_read(criteria, editable_fields)
+
+        # 核心验收：所有字段应与 old 不同（而不是“等于 new_values”）
         verify = self._verify_all_changed(old_values, new_values, cur_values)
 
         primary_keys = _primary_keys_from_criteria(criteria)
@@ -165,7 +183,13 @@ class UpdateStage(BaseStage):
         return {k: str(v) for k, v in (criteria or {}).items() if v not in (None, "")}
 
     def _select_target_row(self) -> Tuple[int, Dict[str, Any], Dict[str, str], bool]:
+        """
+        按需求：优先使用 create criteria 精确定位；否则固定第一行。
+        若表格无数据：先新增一条，再编辑第一行。
+        """
         table = self.context.base_test.table_utils
+
+        # 1) 如果 create stage 已产出 criteria，优先用它定位（更稳定）
         create_criteria = self._create_criteria()
         if create_criteria:
             row_match = table.find_row(create_criteria, contains=True, limit=50, timeout_ms=8000)
@@ -173,37 +197,51 @@ class UpdateStage(BaseStage):
                 row_index, row_dict = row_match
                 return row_index, row_dict, create_criteria, True
 
-        rows = table.get_rows(limit=20)
+        # 2) 固定第一行；无数据则先新增
+        rows = table.get_rows(limit=1)
+        if not rows:
+            self._ensure_row_exists_by_create()
+            rows = table.get_rows(limit=1)
+
         if not rows:
             raise ActionFailedError(
-                "表格无数据，无法编辑",
-                code="TABLE_NO_DATA_FOR_UPDATE",
+                "新增后表格仍无数据，无法编辑",
+                code="TABLE_NO_DATA_FOR_UPDATE_AFTER_CREATE",
                 url=self.context.base_test.page.url,
             )
 
-        for idx, row in enumerate(rows):
-            if _is_non_empty_row(row):
-                criteria = self._build_criteria_from_row(row)
-                return idx, row, criteria, False
+        row = rows[0]
+        if not _is_non_empty_row(row):
+            raise ActionFailedError(
+                "第一行为空数据，无法编辑",
+                code="TABLE_FIRST_ROW_EMPTY",
+                context={"row_preview": row},
+                url=self.context.base_test.page.url,
+            )
 
-        raise ActionFailedError(
-            "表格无有效数据，无法编辑",
-            code="TABLE_NO_DATA_FOR_UPDATE",
-            context={"rows_checked": len(rows)},
-            url=self.context.base_test.page.url,
-        )
+        criteria = self._build_criteria_from_row(row)
+        return 0, row, criteria, False
 
     # ---------------- open dialog ----------------
     def _open_edit_dialog(self, row_index: int) -> None:
         table = self.context.base_test.table_utils
         last_error: Exception | None = None
 
+        # 优先走 TableUtils 行内操作（如果已增强支持 vxe fixed-right，这里会更稳）
+        if hasattr(table, "click_action_in_row"):
+            try:
+                table.click_action_in_row(row_index, "编辑")
+                self.context.base_test.waiter.dialog_ready(timeout_ms=10000)
+                return
+            except Exception as exc:  # noqa: BLE001
+                last_error = exc
+
         if hasattr(table, "click_row_action"):
             try:
                 table.click_row_action(row_index, "编辑")
                 self.context.base_test.waiter.dialog_ready(timeout_ms=10000)
                 return
-            except Exception as exc:  # noqa: BLE001 - 需要 fallback
+            except Exception as exc:  # noqa: BLE001
                 last_error = exc
 
         row = self._row_locator(row_index)
@@ -256,12 +294,13 @@ class UpdateStage(BaseStage):
             if field.disabled or field.control_type == ControlType.UPLOAD:
                 skipped.append({"label": field.label, "reason": "disabled_or_upload"})
                 continue
+            # 唯一键通常不可编辑，且编辑后会影响定位/回读稳定性，默认跳过
             if _is_unique_label(field.label):
                 skipped.append({"label": field.label, "reason": "unique_key"})
                 continue
             try:
                 content = form_utils._locate_content(dialog_root, field.label, strict=False)
-            except Exception as exc:  # noqa: BLE001 - 定位失败直接跳过
+            except Exception as exc:  # noqa: BLE001
                 payload = build_error_payload(exc, default_code="FIELD_LOCATE_FAILED")
                 skipped.append({"label": field.label, "reason": "locate_failed", "error": payload})
                 continue
@@ -321,9 +360,10 @@ class UpdateStage(BaseStage):
         editable_fields: Sequence[Tuple[FieldMeta, Any]],
         old_values: Dict[str, str],
     ) -> Dict[str, str]:
-        form_utils = self.context.base_test.form_utils
+        """
+        增量修改策略：基于旧值生成新值（确保与旧值不同）。
+        """
         new_values: Dict[str, str] = {}
-
         for field, _ in editable_fields:
             label = field.label
             old_norm = old_values.get(label, "")
@@ -333,7 +373,6 @@ class UpdateStage(BaseStage):
                 desired_retry = self._next_value(field, old_norm, attempt=2)
                 actual = self._fill_and_readback(dialog_root, label, desired_retry, old_norm)
             new_values[label] = actual
-
         return new_values
 
     def _fill_and_readback(self, dialog_root, label: str, value: Any, old_norm: str) -> str:
@@ -351,7 +390,6 @@ class UpdateStage(BaseStage):
             ) from exc
         current_norm = _normalize_value(current)
         if current_norm == old_norm:
-            # 记录一次 warning，最终断言会给出完整上下文。
             self.context.add_warning(
                 "字段填充后值未变化",
                 {"label": label, "value": value, "old": old_norm, "current": current_norm},
@@ -359,33 +397,64 @@ class UpdateStage(BaseStage):
         return current_norm
 
     def _next_value(self, field: FieldMeta, old_norm: str, *, attempt: int) -> Any:
+        """
+        按控件类型生成“与原值不同”的新值：
+          - INPUT/JSON_INPUT：在原值后拼接 "-U"
+          - DATE：+N天
+          - NUMBER：+N
+          - SWITCH：取反
+          - SELECT/RADIO/CHECKBOX：__AUTO_NEXT__
+        """
         if field.control_type in _INPUT_TYPES:
             base = old_norm or "upd"
-            suffix = f"_upd_{_ts()}" if attempt == 1 else f"_upd_{_ts()}_{attempt}"
-            candidate = f"{base}{suffix}"[:100]
+            suffix = "-U" if attempt == 1 else f"-U{attempt}"
+            candidate = f"{base}{suffix}"[:120]
             if _normalize_value(candidate) == old_norm:
                 candidate = f"{candidate}_x"
             return candidate
+
         if field.control_type in _SELECT_TYPES:
             return "__AUTO_NEXT__"
+
         if field.control_type in _DATE_TYPES:
-            return self._next_date(old_norm, attempt)
+            return self._delta_date(old_norm, attempt)
+
         if field.control_type in _NUMBER_TYPES:
-            return self._next_number(old_norm, attempt)
+            return self._delta_number(old_norm, attempt)
+
         if field.control_type in _SWITCH_TYPES:
             return not self._to_bool(old_norm)
+
         if field.control_type in _RADIO_CHECK_TYPES:
             return "__AUTO_NEXT__"
-        return f"upd_{_ts()}_{attempt}"
 
-    def _next_date(self, old_norm: str, attempt: int) -> str:
+        # 兜底：确保不同
+        return f"{old_norm or 'upd'}-U{attempt}"
+
+    def _delta_date(self, old_norm: str, attempt: int) -> str:
+        """
+        解析旧日期并 +N 天；解析失败则用今天 +N 天。
+        """
+        s = (old_norm or "").strip()
+        m = re.search(r"(\d{4})-(\d{1,2})-(\d{1,2})", s)
+        if m:
+            try:
+                dt = datetime(int(m.group(1)), int(m.group(2)), int(m.group(3))).date()
+                dt = dt + timedelta(days=attempt)
+                candidate = dt.strftime("%Y-%m-%d")
+                if candidate == old_norm:
+                    candidate = (dt + timedelta(days=1)).strftime("%Y-%m-%d")
+                return candidate
+            except Exception:
+                pass
+
         base_day = datetime.now().date() + timedelta(days=attempt)
         candidate = base_day.strftime("%Y-%m-%d")
         if candidate == old_norm:
             candidate = (base_day + timedelta(days=1)).strftime("%Y-%m-%d")
         return candidate
 
-    def _next_number(self, old_norm: str, attempt: int) -> int | float:
+    def _delta_number(self, old_norm: str, attempt: int) -> int | float:
         try:
             value = float(old_norm)
         except Exception:
@@ -452,6 +521,10 @@ class UpdateStage(BaseStage):
         new_values: Dict[str, str],
         cur_values: Dict[str, str],
     ) -> Dict[str, Any]:
+        """
+        验证点：所有参与编辑的字段值，都应与 old 不同。
+        （不要求严格等于 new_values，因为部分控件会被格式化/映射）
+        """
         old_norm = _normalize_map(old_values)
         cur_norm = _normalize_map(cur_values)
 
@@ -477,6 +550,89 @@ class UpdateStage(BaseStage):
             raise err
 
         return verify
+
+    # ---------------- create helper (when empty) ----------------
+    def _ensure_row_exists_by_create(self) -> None:
+        """
+        表格无数据时：新增一条 -> 提交 -> 等待刷新。
+        这里只做“最小可用新增”，确保后续 update 有可编辑行。
+        """
+        base = self.context.base_test
+        page = base.page
+
+        try:
+            base.finder.button("新增").click()
+        except Exception as exc:  # noqa: BLE001
+            raise ActionFailedError(
+                "表格无数据且未找到“新增”按钮，无法新增后再编辑",
+                code="CREATE_BUTTON_NOT_FOUND",
+                context={"error": str(exc)},
+                url=page.url,
+            ) from exc
+
+        try:
+            base.waiter.dialog_ready(timeout_ms=10000)
+        except Exception:
+            pass
+
+        dialog_root = base.dialog_utils.current_root()
+        if dialog_root is None:
+            raise ActionFailedError("未找到新增弹窗", code="DIALOG_NOT_FOUND", url=page.url)
+
+        fields = base.form_utils.extract_fields(dialog_root)
+        fill_map: Dict[str, Any] = {}
+
+        for field in fields:
+            if field.disabled or field.control_type == ControlType.UPLOAD:
+                continue
+            label = field.label or ""
+            if not label:
+                continue
+
+            # 新增时允许填唯一字段，否则可能无法保存
+            desired = self._next_create_value(field)
+            fill_map[label] = desired
+
+        for label, desired in fill_map.items():
+            try:
+                base.form_utils.fill(dialog_root, label, desired, strict=False)
+            except Exception as exc:  # noqa: BLE001
+                payload = build_error_payload(exc, default_code="CREATE_FILL_FAILED")
+                raise ActionFailedError(
+                    "新增字段填充失败",
+                    code="CREATE_FILL_FAILED",
+                    context={"label": label, "value": desired, "error": payload},
+                    url=page.url,
+                ) from exc
+
+        ok, msg = base.submit_dialog(wait_refresh=True)
+        if not ok:
+            raise AssertionError(f"新增提交失败: {msg}")
+
+        self._wait_after_submit()
+
+    def _next_create_value(self, field: FieldMeta) -> Any:
+        """
+        用于“无数据先新增一条”的造值策略（尽量稳）：
+          - INPUT：auto_{label}_{HHMMSS}
+          - SELECT/RADIO/CHECKBOX：__AUTO_NEXT__
+          - DATE：今天
+          - NUMBER：1
+          - SWITCH：True
+        """
+        if field.control_type in _INPUT_TYPES:
+            return f"auto_{field.label}_{_ts()}"[:100]
+        if field.control_type in _SELECT_TYPES:
+            return "__AUTO_NEXT__"
+        if field.control_type in _DATE_TYPES:
+            return datetime.now().strftime("%Y-%m-%d")
+        if field.control_type in _NUMBER_TYPES:
+            return 1
+        if field.control_type in _SWITCH_TYPES:
+            return True
+        if field.control_type in _RADIO_CHECK_TYPES:
+            return "__AUTO_NEXT__"
+        return f"auto_{field.label}_{_ts()}"[:100]
 
     # ---------------- criteria helpers ----------------
     def _build_criteria_from_row(self, row: Dict[str, Any]) -> Dict[str, str]:

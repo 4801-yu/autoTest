@@ -12,8 +12,15 @@ class CapabilityStage(BaseStage):
 
     def _execute_impl(self) -> Dict[str, Any]:
         base_test = self.context.base_test
+
+        # 先 page_ready，再尽量 table_ready，降低“按钮尚未渲染/行内操作列未出现”的误判概率
         try:
             base_test.waiter.page_ready(timeout_ms=15000)
+        except Exception:
+            pass
+
+        try:
+            base_test.waiter.table_ready(timeout_ms=15000)
         except Exception:
             pass
 

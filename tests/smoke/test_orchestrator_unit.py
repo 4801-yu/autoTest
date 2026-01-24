@@ -53,9 +53,7 @@ class FakeQueryPanel:
         return [{"label": "名称", "control_type": "input"}]
 
     def fill_and_assert(self, query_fields, *, table=None, **kwargs):  # noqa: ANN001, ARG002
-        return [
-            {"field": "名称", "picked_value": "demo", "passed": True, "rows_checked": 1, "error": ""}
-        ]
+        return [{"field": "名称", "picked_value": "demo", "passed": True, "rows_checked": 1, "error": ""}]
 
 
 class FakeTableUtils:
@@ -151,7 +149,10 @@ def test_orchestrator_query_pipeline_passes() -> None:
     result = orchestrator.execute(_spec(["查询"]), "查询", soft_fail=False)
 
     assert result["final_status"] == "PASSED"
+    # query stage 应该存在（说明通过 gate 并进入 action stages）
     assert "query" in result["stage_results"]
+    # capability stage 也应存在
+    assert "capability" in result["stage_results"]
 
 
 def test_orchestrator_soft_fail_on_missing_capability() -> None:
@@ -162,3 +163,7 @@ def test_orchestrator_soft_fail_on_missing_capability() -> None:
 
     assert result["final_status"] == "SOFT_FAIL"
     assert result["errors"]
+
+    # 关键：缺 capability 时不应该继续执行 query stage
+    assert "capability" in result["stage_results"]
+    assert "query" not in result["stage_results"]
