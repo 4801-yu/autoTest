@@ -1,4 +1,4 @@
-# Smoke 测试新架构（彻底重构版）
+# ui自动化测试新架构
 
 目标：
 - **报告逻辑与业务流程完全解耦**（Stage 只 emit event，不碰 `report_ctx`）。
