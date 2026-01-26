@@ -401,17 +401,18 @@ class Waiter:
         detail = {"scope": "table"}
         error_msg = ""
         has_table = False
+
+        try:
+            self.loading_gone(timeout_ms=min(timeout_ms, self._timeout("loading_gone_timeout_ms", 8000)))
+        except Exception as exc:  # noqa: BLE001
+            error_msg = str(exc)
+
         try:
             table_root = self.probe.locate_table_root()
             has_table = bool(table_root and table_root.count() > 0)
             detail["has_table"] = has_table
         except Exception:
             detail["has_table"] = False
-
-        try:
-            self.loading_gone(timeout_ms=min(timeout_ms, self._timeout("loading_gone_timeout_ms", 8000)))
-        except Exception as exc:  # noqa: BLE001
-            error_msg = str(exc)
 
         try:
             if has_table:

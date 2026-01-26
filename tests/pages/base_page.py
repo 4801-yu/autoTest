@@ -4,6 +4,7 @@
 from typing import Optional, List, Dict, Any
 from playwright.sync_api import Page
 
+from config.test_config import test_config
 from utils.element.element_finder import ElementFinder
 from utils.ui.capability_probe import CapabilityProbe
 from utils.logger import get_logger
@@ -41,8 +42,13 @@ class BasePage:
         else:
             logger.error("页面URL未设置")
 
-    def wait_for_loading(self, timeout: int = 5000):
+    def wait_for_loading(self, timeout: Optional[int] = None):
         """等待页面加载完成"""
+        if timeout is None:
+            timeout = test_config.WAIT.get(
+                "page_ready_timeout_ms",
+                test_config.TEST_CONFIG.get("wait_timeout", 5000),
+            )
         Waiter(self.page, self.finder, self.finder.probe).page_ready(timeout_ms=timeout)
 
     def get_title(self) -> str:

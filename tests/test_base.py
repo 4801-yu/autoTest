@@ -52,8 +52,8 @@ class BaseTest:
     LOGIN_REQUIRED = False
 
     # 菜单根（Element/Ant 通用）
-    _MENU_ROOT = ".el-menu, .ant-menu"
-    _GOTO_TIMEOUT_MS = 15000
+    _MENU_ROOT = ".sidebar-menu .el-menu"
+    _GOTO_TIMEOUT_MS = 30000
 
     def setup_method(self):
         self._ensure_injected()
@@ -159,7 +159,7 @@ class BaseTest:
     def _goto_by_query_path(self, query_path: str) -> bool:
         try:
             url = self._build_url(query_path)
-            self.page.goto(url, wait_until="domcontentloaded", timeout=self._GOTO_TIMEOUT_MS)
+            self.page.goto(url, wait_until="networkidle", timeout=self._GOTO_TIMEOUT_MS)
             self.waiter.page_ready(timeout_ms=self._GOTO_TIMEOUT_MS)
             # 新增/查询页经常触发刷新：给 refresh_complete 一个机会，但不强依赖
             try:
@@ -180,25 +180,33 @@ class BaseTest:
         """
         到达判定（强语义）：
         - URL（去掉 ?）包含 query_path（去掉 ?）
-        - 且 QueryPanel root 可见 或 Table root 可见
+        - 且 Table root 可见 或 QueryPanel root 可见
+        - Table root 使用 finder 的重试机制探测
+        - QueryPanel root 使用与 finder 相同节奏的重试（probe 本身无法直接走 finder.exists）
         """
-        current = (self.page.url or "").split("?")[0]
-        expect = (query_path or "").split("?")[0]
+        current = (self.page.url or "").split("?", 1)[0]
+        expect = (query_path or "").split("?", 1)[0]
         if not expect or expect not in current:
             return False
+
+        # --- 1) Table root：使用 finder.exists 触发重试 ---
+        selectors = [".vxe-table", ".el-table", ".ant-table", "table"]
+        for selector in selectors:
+            try:
+                # exists 内部会按 finder.retry 做多次 count() 尝试
+                if self.finder.exists(selector, by="css", timeout_ms=30000):
+                    # 防止元素存在但不可见（例如被 keep-alive / v-show 隐藏）
+                    loc = self.page.locator(selector).first
+                    if loc and loc.is_visible():
+                        return True
+            except Exception:
+                # 到达判定不应因探测异常中断
+                pass
 
         # QueryPanel root
         try:
             root = self.probe.locate_query_panel_root()
             if root and root.is_visible():
-                return True
-        except Exception:
-            pass
-
-        # Table root
-        try:
-            troot = self.probe.locate_table_root()
-            if troot and troot.is_visible():
                 return True
         except Exception:
             pass
@@ -210,8 +218,12 @@ class BaseTest:
         重试前轻量 reset（避免 SPA 脏状态/菜单未展开）
         """
         try:
-            self.page.goto(f"{settings.front_end_url}/home", wait_until="domcontentloaded", timeout=10000)
-            self.waiter.page_ready(timeout_ms=10000)
+            self.page.goto(
+                f"{settings.front_end_url}/home",
+                wait_until="domcontentloaded",
+                timeout=self._GOTO_TIMEOUT_MS,
+            )
+            self.waiter.page_ready(timeout_ms=self._GOTO_TIMEOUT_MS)
             try:
                 self.waiter.loading_gone(timeout_ms=8000)
             except Exception:
@@ -222,15 +234,20 @@ class BaseTest:
     def _navigate_by_menu(self, menu_path: Tuple[str, ...], attempt: int) -> bool:
         try:
             # 回首页再点菜单（Element UI 常见）
-            self.page.goto(f"{settings.front_end_url}/home", wait_until="domcontentloaded", timeout=12000)
-            self.waiter.page_ready(timeout_ms=12000)
+            self.page.goto(
+                f"{settings.front_end_url}/home",
+                wait_until="networkidle",
+                timeout=self._GOTO_TIMEOUT_MS,
+            )
+            self.waiter.page_ready(timeout_ms=self._GOTO_TIMEOUT_MS)
             try:
                 self.waiter.loading_gone(timeout_ms=8000)
             except Exception:
                 pass
 
-            menu_root = self.page.locator(self._MENU_ROOT)
-            menu_root.wait_for(state="visible", timeout=10000)
+            if not self.finder.exists(self._MENU_ROOT, by="css", timeout_ms=15000):
+                raise RuntimeError(f"导航栏定位问题: {self._MENU_ROOT}")
+            menu_root = self.page.locator(self._MENU_ROOT).first
 
             for idx, name in enumerate(menu_path):
                 if not name:

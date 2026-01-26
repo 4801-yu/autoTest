@@ -77,6 +77,30 @@ class TestConfig:
         "query_reset_timeout_ms": 8000,
     }
 
+    # 等待/轮询默认预算（毫秒）
+    WAIT = {
+        "fast_timeout_ms": 1500,
+        "short_timeout_ms": 12000,
+        "submit_budget_ms": 10000,
+        "delete_budget_ms": 15000,
+        "verification_budget_ms": 20000,
+        "capability_budget_ms": 5000,
+        "page_ready_timeout_ms": 12000,
+        "table_ready_timeout_ms": 12000,
+        "dialog_ready_timeout_ms": 10000,
+        "dialog_gone_timeout_ms": 10000,
+        "loading_gone_timeout_ms": 10000,
+        "refresh_timeout_ms": 12000,
+        "notification_timeout_ms": 5000,
+        "find_row_timeout_ms": 8000,
+        "find_row_limit": 20,
+        "find_row_poll_interval_ms": 250,
+        "verification_item_timeout_ms": 6000,
+        "delete_verify_timeout_ms": 12000,
+        "query_timeout_ms": 10000,
+        "query_reset_timeout_ms": 8000,
+    }
+
     # 兼容 BaseTest._save_crud_result
     _PATH_MAP = {
         "reports": settings.RESULTS_DIR,  # 结果 JSON
