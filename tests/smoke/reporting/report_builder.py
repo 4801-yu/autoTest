@@ -106,6 +106,17 @@ class ReportBuilder:
             "page_url": ctx.page_url,
             "final_status": ctx.final_status,
         }
+        mutation_summary = []
+        for record in ctx.mutation_records or []:
+            mutation_summary.append(
+                {
+                    "action": record.get("action"),
+                    "strategy": record.get("strategy"),
+                    "elapsed_ms": record.get("elapsed_ms"),
+                    "unique_hint": record.get("unique_hint"),
+                    "key_responses": record.get("key_responses"),
+                }
+            )
 
         artifacts_section = _artifact_grid(ctx.artifacts)
 
@@ -118,6 +129,9 @@ class ReportBuilder:
             _details("Stage Table", _stage_table(ctx.stage_records), raw_html=True),
             _details("Wait Summary (Top3 by Stage)", _fmt(ctx.summarize_waits())),
             _details("Wait Records", _fmt(ctx.wait_records)),
+            _details("Mutation Summary", _fmt(mutation_summary)),
+            _details("Mutation Records", _fmt(ctx.mutation_records)),
+            _details("Unique Hints", _fmt(ctx.unique_hints)),
             _details("Steps", _fmt(ctx.steps)),
             _details("Artifacts", artifacts_section, raw_html=True, open_by_default=True),
             _details("Artifacts (JSON)", _fmt(ctx.artifacts)),

@@ -45,6 +45,7 @@ class ControlType(str, Enum):
     UPLOAD = "upload"
     TREE_SELECT = "tree_select"
     REMOTE_SELECT = "remote_select"
+    TABLE_SELECT = "table_select"
 
 
 @dataclass(frozen=True)
@@ -306,17 +307,20 @@ class DatePickerAdapter(BaseControlAdapter):
     control_type = ControlType.DATE_PICKER
 
     def detect(self, content: Locator) -> bool:
-        return content.locator(".el-date-editor").count() > 0
+        return content.locator(
+            ".el-date-editor, .el-time-picker, .el-date-editor--time, "
+            ".ant-picker, .ant-time-picker"
+        ).count() > 0
 
     def fill(self, content: Locator, value: Any) -> Any:
-        target = content.locator(".el-date-editor input").first
+        target = content.locator(".el-date-editor input, .el-time-picker input, .ant-picker input").first
         target.click()
         target.fill(str(value))
         target.press("Enter")
         return value
 
     def get(self, content: Locator) -> Any:
-        target = content.locator(".el-date-editor input").first
+        target = content.locator(".el-date-editor input, .el-time-picker input, .ant-picker input").first
         return target.input_value()
 
 
@@ -1763,6 +1767,7 @@ class RemoteSelectAdapter(BaseControlAdapter):
         search_input = content.locator(self.probe.select_search_input_selector())
         if search_input.count() > 0:
             search_input.first.fill(value_text)
+            self._wait_remote_api_response(content.page, value_text)
         self.waiter.until(
             lambda: panel.locator(self.probe.select_option_selector()).count() > 0,
             timeout_ms=8000,
@@ -1869,6 +1874,18 @@ class RemoteSelectAdapter(BaseControlAdapter):
             self.report.add_error(error)
         raise error
 
+    def _wait_remote_api_response(self, page: Page, keyword: str) -> None:
+        try:
+            page.wait_for_response(
+                lambda resp: resp.ok
+                and resp.request.method in {"GET", "POST"}
+                and keyword in resp.url,
+                timeout=5000,
+            )
+            self._report_step("form.remote_select.api_wait", {"keyword": keyword, "result": "ok"})
+        except Exception:
+            self._report_step("form.remote_select.api_wait", {"keyword": keyword, "result": "timeout"})
+
     def _option_texts(self, options: Locator) -> List[str]:
         texts = []
         for idx in range(options.count()):
@@ -1918,6 +1935,108 @@ class RemoteSelectAdapter(BaseControlAdapter):
         raise error
 
 
+class TableSelectAdapter(BaseControlAdapter):
+    """
+    弹窗表格选择器适配器（TableSelect）。
+
+    适配场景:
+        - 点击按钮/输入框后弹出选择弹窗
+        - 弹窗内有表格，选择行后点击确定
+    """
+
+    control_type = ControlType.TABLE_SELECT
+
+    def detect(self, content: Locator) -> bool:
+        trigger = content.locator(
+            "button:visible, .el-button:visible, .ant-btn:visible, "
+            ".el-input-group__append button, .ant-input-group-addon button"
+        )
+        placeholder = content.locator("input[readonly], input[aria-readonly='true']").count() > 0
+        return trigger.count() > 0 and placeholder
+
+    def fill(self, content: Locator, value: Any) -> Any:
+        trigger = content.locator(
+            "button:visible, .el-button:visible, .ant-btn:visible, "
+            ".el-input-group__append button, .ant-input-group-addon button"
+        ).first
+        trigger.click()
+        dialog = self._wait_dialog_open(content.page)
+        selected = self._select_in_dialog(dialog, value)
+        self._confirm_dialog(dialog)
+        self._wait_dialog_close(content.page)
+        return selected
+
+    def get(self, content: Locator) -> Any:
+        target = content.locator("input, textarea").first
+        try:
+            return target.input_value()
+        except Exception:
+            return (target.text_content() or "").strip()
+
+    def _wait_dialog_open(self, page: Page) -> Locator:
+        selector = (
+            ".el-dialog:visible, .el-overlay-dialog:visible, .el-message-box:visible, "
+            ".ant-modal:visible, [role='dialog']:visible"
+        )
+        self.waiter.until(
+            lambda: page.locator(selector).count() > 0,
+            timeout_ms=10000,
+            reason="等待表格选择弹窗打开",
+            name="wait.table_select.dialog_open",
+        )
+        return page.locator(selector).last
+
+    def _wait_dialog_close(self, page: Page) -> None:
+        selector = (
+            ".el-dialog:visible, .el-overlay-dialog:visible, .el-message-box:visible, "
+            ".ant-modal:visible, [role='dialog']:visible"
+        )
+        self.waiter.until(
+            lambda: page.locator(selector).count() == 0,
+            timeout_ms=10000,
+            reason="等待表格选择弹窗关闭",
+            name="wait.table_select.dialog_close",
+        )
+
+    def _select_in_dialog(self, dialog: Locator, value: Any) -> Any:
+        if isinstance(value, dict) and value:
+            for row_idx in range(dialog.locator("tbody tr").count()):
+                row = dialog.locator("tbody tr").nth(row_idx)
+                text = (row.text_content() or "").strip()
+                if all(str(v) in text for v in value.values()):
+                    row.click()
+                    return value
+        rows = dialog.locator("tbody tr")
+        if rows.count() > 0:
+            rows.first.click()
+            return value
+        raise ElementNotFoundError(
+            "未找到表格选择项",
+            code="TABLE_SELECT_OPTION_NOT_FOUND",
+            context={"value": value},
+            url=dialog.page.url,
+        )
+
+    def _confirm_dialog(self, dialog: Locator) -> None:
+        btn = dialog.locator(
+            "xpath=.//button[.//span[normalize-space()='确定'] or normalize-space()='确定' "
+            "or .//span[normalize-space()='确认'] or normalize-space()='确认' "
+            "or .//span[normalize-space()='选择'] or normalize-space()='选择']"
+        )
+        if btn.count() > 0:
+            btn.first.click()
+            return
+        footer = dialog.locator(".el-dialog__footer, .el-message-box__btns, .ant-modal-footer")
+        if footer.count() > 0:
+            footer.locator("button").first.click()
+            return
+        raise ElementNotFoundError(
+            "未找到表格选择确认按钮",
+            code="TABLE_SELECT_CONFIRM_NOT_FOUND",
+            context={},
+            url=dialog.page.url,
+        )
+
 class FormUtils:
     """
     表单操作中心。
@@ -1961,6 +2080,7 @@ class FormUtils:
         SwitchAdapter,
         NumberInputAdapter,
         UploadAdapter,
+        TableSelectAdapter,
         TreeSelectAdapter,
         RemoteSelectAdapter,
         SelectAdapter,

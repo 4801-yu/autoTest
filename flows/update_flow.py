@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any, Dict, Optional
 
 from utils.data.factory import DataFactory
+from utils.data.generator import mutate_value
 from utils.data import data_registry
 from utils.logger import get_logger
 
@@ -35,8 +36,7 @@ class UpdateFlow:
             self.base_test.dialog_utils.confirm()
         except Exception:
             pass
-        self.base_test.wait_for_loading(timeout=12000)
-        self.base_test.table_utils.waiter.table_ready(timeout_ms=12000)
+        self.base_test.after_mutation("delete", timeout_ms=12000)
         assert self.base_test.table_utils.find_row(criteria) is None, "清理失败：删除后仍存在"
 
     def _fill_dialog(self, dialog, form_data: Dict[str, Any], case_data: Dict[str, Any]) -> Dict[str, Any]:
@@ -64,30 +64,33 @@ class UpdateFlow:
             filled = self._fill_dialog(dialog, form_data, case_data)
             assert filled, "表单填充失败：未填入任何字段"
 
-            ok, msg = self.base_test._submit_dialog()
+            ok, msg = self.base_test.submit_dialog(wait_refresh=False)
             assert ok, msg
 
-            self.base_test.wait_for_loading(timeout=12000)
-            self.base_test.table_utils.waiter.table_ready(timeout_ms=12000)
-
             created_criteria = self.data_factory.pick_criteria(filled)
+            self.base_test.record_unique_hint("|".join([f"{k}={v}" for k, v in created_criteria.items()]))
+            create_wait = self.base_test.after_mutation("create", timeout_ms=12000)
+
             row_index = self.base_test.table_utils.find_row(created_criteria)
             assert row_index is not None, f"新增后未找到行: {created_criteria}"
-
-            update_fields = case_data.get("update_fields") or unique_fields
-            update_data = self.data_factory.build_update_data(update_fields, filled)
 
             self.base_test.table_utils.click_action_in_row(row_index, "编辑")
             dialog = self.base_test.dialog_utils.current_root()
             assert dialog is not None, "未找到编辑弹窗"
+            fields = self.base_test.form_utils.extract_fields(dialog)
+            old_values: Dict[str, Any] = {}
+            update_data: Dict[str, Any] = {}
+            for field in fields[:3]:
+                old_values[field.label] = self.base_test.form_utils.get(dialog, field.label, strict=False)
+                update_data[field.label] = mutate_value(field.control_type.value, old_values[field.label])
             updated = self._fill_dialog(dialog, update_data, case_data)
             assert updated, "更新表单填充失败：未填入任何字段"
 
-            ok, msg = self.base_test._submit_dialog()
+            ok, msg = self.base_test.submit_dialog(wait_refresh=False)
             assert ok, msg
 
-            self.base_test.wait_for_loading(timeout=12000)
-            self.base_test.table_utils.waiter.table_ready(timeout_ms=12000)
+            self.base_test.record_unique_hint("|".join([f"{k}={v}" for k, v in created_criteria.items()]))
+            update_wait = self.base_test.after_mutation("update", timeout_ms=12000)
 
             updated_criteria = self.data_factory.pick_criteria(updated)
             assert self.base_test.table_utils.find_row(updated_criteria) is not None, \
@@ -96,6 +99,7 @@ class UpdateFlow:
             result = self.base_test._crud_result("update", "success", "更新成功", {
                 "created": created_criteria,
                 "updated": updated_criteria,
+                "after_mutation": {"create": create_wait, "update": update_wait},
             })
             return result
 

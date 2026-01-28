@@ -71,7 +71,87 @@ class DialogUtils:
         Returns:
             弹窗根节点 Locator。
         """
-        return self.waiter.dialog_ready()
+        return self.wait_dialog_open()
+
+    def wait_dialog_open(self, title: Optional[str] = None) -> Locator:
+        """
+        等待弹窗打开（按 title 可选过滤）。
+
+        Args:
+            title: 可选弹窗标题。
+
+        Returns:
+            弹窗根节点 Locator。
+        """
+        def _ready() -> bool:
+            dialog = self.get_active_dialog()
+            if dialog is None:
+                return False
+            if title:
+                return title in self.title(root=dialog)
+            return True
+
+        self.waiter.until(
+            _ready,
+            timeout_ms=15000,
+            reason="等待弹窗打开",
+            name="wait.dialog_open",
+            detail={"title": title or ""},
+        )
+        return self.get_active_dialog() or self.waiter.dialog_ready()
+
+    def wait_dialog_close(self, timeout_ms: int = 30000) -> None:
+        """
+        等待弹窗关闭（无可见 dialog）。
+
+        Args:
+            timeout_ms: 超时时间。
+        """
+        self.waiter.until(
+            lambda: self._visible_dialogs().count() == 0,
+            timeout_ms=timeout_ms,
+            reason="等待弹窗关闭",
+            name="wait.dialog_close",
+            detail={"selector": "visible_dialogs"},
+        )
+
+    def get_active_dialog(self) -> Optional[Locator]:
+        """
+        获取当前激活的弹窗（基于 aria-modal + z-index）。
+
+        Returns:
+            弹窗根节点 Locator 或 None。
+        """
+        dialogs = self._visible_dialogs()
+        if dialogs.count() == 0:
+            return None
+
+        try:
+            active_index = self.page.evaluate(
+                """(selector) => {
+                    const nodes = Array.from(document.querySelectorAll(selector));
+                    if (!nodes.length) return -1;
+                    let bestIndex = 0;
+                    let bestScore = -1;
+                    nodes.forEach((node, idx) => {
+                        const style = window.getComputedStyle(node);
+                        const z = parseInt(style.zIndex || "0", 10);
+                        const ariaModal = (node.getAttribute("aria-modal") || "").toLowerCase() === "true";
+                        const score = (ariaModal ? 100000 : 0) + (isNaN(z) ? 0 : z) + idx;
+                        if (score > bestScore) {
+                            bestScore = score;
+                            bestIndex = idx;
+                        }
+                    });
+                    return bestIndex;
+                }""",
+                self._visible_dialog_selector(),
+            )
+            if isinstance(active_index, int) and active_index >= 0:
+                return dialogs.nth(active_index)
+        except Exception:
+            pass
+        return dialogs.last
 
     def title(self, root: Optional[Locator] = None) -> str:
         """
@@ -180,11 +260,16 @@ class DialogUtils:
         Args:
             timeout_ms: 超时时间。
         """
-        self.waiter.until(
-            lambda: self.finder.dialog().count() == 0,
-            timeout_ms=timeout_ms,
-            reason="等待弹窗关闭",
+        self.wait_dialog_close(timeout_ms=timeout_ms)
+
+    def _visible_dialog_selector(self) -> str:
+        return (
+            ".el-dialog:visible, .el-overlay-dialog:visible, .el-message-box:visible, "
+            ".ant-modal:visible, [role='dialog']:visible"
         )
+
+    def _visible_dialogs(self) -> Locator:
+        return self.page.locator(self._visible_dialog_selector())
 
     def _click_button(self, text: str, root: Locator) -> None:
         """点击弹窗按钮，优先使用 finder.button。"""

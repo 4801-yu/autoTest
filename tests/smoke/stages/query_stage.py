@@ -42,7 +42,7 @@ class QueryStage(BaseStage):
 
         rows: List[Dict[str, Any]] = []
         try:
-            rows = base_test.table_utils.get_rows(limit=20)
+            rows = base_test.table_utils.get_rows(limit=20, prefer="api")
         except Exception:
             rows = []
         sample_row = rows[0] if rows else {}

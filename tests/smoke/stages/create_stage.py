@@ -51,37 +51,16 @@ class CreateStage(BaseStage):
         self._emit_data_generated(filled)
 
         # 4) 提交
-        ok, msg = base_test.submit_dialog(title="新增", wait_refresh=True)
+        ok, msg = base_test.submit_dialog(title="新增", wait_refresh=False)
         if not ok:
             raise AssertionError(f"提交失败: {msg}")
 
-        # 5) 预算式等待（短路 + 任一满足）
-        wait_cfg = test_config.WAIT
-        ok = base_test.waiter.wait_with_budget(
-            wait_cfg.get("submit_budget_ms", 10000),
-            checks=[
-                ("dialog_gone", base_test.waiter.try_dialog_gone, {"selector": "dialog"}),
-                ("table_ready", base_test.waiter.try_table_ready, {"selector": "table_root"}),
-                ("loading_gone", base_test.waiter.try_loading_gone, {"selector": "loading"}),
-            ],
-            fallback_checks=[
-                ("network_idle", lambda: base_test.waiter.try_network_idle(300), {"state": "networkidle"}),
-            ],
-            poll_ms=200,
-            fast_ms=wait_cfg.get("fast_timeout_ms", 1500),
-            reason="提交后等待页面就绪",
-            name="wait.create.after_submit",
-        )
-        if not ok:
-            raise ActionFailedError(
-                "提交后页面未在预算内就绪",
-                code="CREATE_WAIT_TIMEOUT",
-                context={"budget_ms": wait_cfg.get("submit_budget_ms", 10000)},
-                url=base_test.page.url,
-            )
-
-        # 6) criteria 与表格定位（旧逻辑）
+        # 5) CRUD 统一等待入口 + 记录唯一特征
         criteria = self._pick_row_criteria(filled)
+        base_test.record_unique_hint("|".join([f"{k}={v}" for k, v in criteria.items()]))
+        wait_info = base_test.after_mutation("create", timeout_ms=test_config.WAIT.get("submit_budget_ms", 10000))
+
+        # 6) criteria 与表格定位（API/Store 优先）
         row_index = self._assert_row_exists(criteria)
 
         result = {
@@ -89,6 +68,7 @@ class CreateStage(BaseStage):
             "criteria": criteria,
             "row_index": row_index,
             "primary_keys": [{"key": k, "value": str(v)} for k, v in criteria.items()][:3],
+            "after_mutation": wait_info,
         }
 
         # 事件：动作完成

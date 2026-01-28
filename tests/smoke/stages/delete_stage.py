@@ -55,11 +55,18 @@ class DeleteStage(BaseStage):
         )
 
         # 执行：勾选第一行 -> 批量删除 -> 确认 -> 等待 -> 验证
+        table = self.context.base_test.table_utils
+        before_count = table.row_count()
+
         self._check_first_row(row_index)
         self._click_batch_delete()
         self._confirm_delete()
-        self._wait_post_delete()
-        self._verify_deleted(criteria)
+        self.context.base_test.record_unique_hint("|".join([f"{k}={v}" for k, v in criteria.items()]))
+        wait_info = self.context.base_test.after_mutation(
+            "delete",
+            timeout_ms=test_config.WAIT.get("delete_budget_ms", 15000),
+        )
+        self._verify_deleted(criteria, before_count=before_count)
 
         self.context.verification_data.update({"criteria": criteria})
 
@@ -70,6 +77,7 @@ class DeleteStage(BaseStage):
             "deleted": True,
             "target_row": target_row,
             "created_for_delete": created,
+            "after_mutation": wait_info,
         }
         self._emit_action_completed("DELETE", result, status="PASSED")
         return result
@@ -215,12 +223,12 @@ class DeleteStage(BaseStage):
                     url=page.url,
                 ) from exc
 
-        ok, msg = base.submit_dialog(wait_refresh=True)
+        ok, msg = base.submit_dialog(wait_refresh=False)
         if not ok:
             raise AssertionError(f"新增提交失败: {msg}")
 
-        # 4) 等刷新/加载结束
-        self._wait_after_submit()
+        # 4) CRUD 统一等待入口
+        base.after_mutation("create", timeout_ms=test_config.WAIT.get("submit_budget_ms", 10000))
 
     def _next_create_value(self, field: Any) -> Any:
         """
@@ -416,17 +424,21 @@ class DeleteStage(BaseStage):
                 url=base_test.page.url,
             )
 
-    def _verify_deleted(self, criteria: Dict[str, str]) -> None:
+    def _verify_deleted(self, criteria: Dict[str, str], *, before_count: int) -> None:
         table = self.context.base_test.table_utils
         wait_cfg = test_config.WAIT
 
         def _row_absent() -> bool:
             return table.find_row(criteria, contains=True, limit=wait_cfg.get("find_row_limit", 20), timeout_ms=0) is None
 
+        def _count_decreased() -> bool:
+            return table.row_count() <= max(before_count - 1, 0)
+
         ok = self.context.base_test.waiter.wait_with_budget(
             wait_cfg.get("delete_verify_timeout_ms", 12000),
             checks=[
                 ("row_absent", _row_absent, {"criteria": criteria}),
+                ("count_decreased", _count_decreased, {"before": before_count}),
                 ("table_ready", self.context.base_test.waiter.try_table_ready, {"selector": "table_root"}),
             ],
             poll_ms=200,
@@ -441,7 +453,13 @@ class DeleteStage(BaseStage):
             raise AssertionFailedError(
                 "删除后仍存在目标行",
                 code="DELETE_VERIFY_FAILED",
-                context={"criteria": criteria, "rows_preview": rows_preview[:5], "pagination": pagination},
+                context={
+                    "criteria": criteria,
+                    "rows_preview": rows_preview[:5],
+                    "pagination": pagination,
+                    "before_count": before_count,
+                    "after_count": table.row_count(),
+                },
                 url=self.context.base_test.page.url,
             )
 

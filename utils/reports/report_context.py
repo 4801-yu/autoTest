@@ -69,6 +69,8 @@ class ReportContext:
     dialogs: List[Dict[str, Any]] = field(default_factory=list)
     notifications: List[Dict[str, Any]] = field(default_factory=list)
     wait_records: List[Dict[str, Any]] = field(default_factory=list)
+    mutation_records: List[Dict[str, Any]] = field(default_factory=list)
+    unique_hints: List[str] = field(default_factory=list)
 
     errors: List[Dict[str, Any]] = field(default_factory=list)
     warnings: List[Dict[str, Any]] = field(default_factory=list)
@@ -271,6 +273,15 @@ class ReportContext:
     def add_notification(self, title: str, message: str, level: str) -> None:
         self.notifications.append({"title": title, "message": message, "level": level})
 
+    def add_mutation_record(self, record: Dict[str, Any]) -> None:
+        if record:
+            self.mutation_records.append(record)
+
+    def add_unique_hint(self, hint: str) -> None:
+        hint = (hint or "").strip()
+        if hint:
+            self.unique_hints.append(hint)
+
     def add_artifact(
         self,
         path: Union[str, Path],
@@ -334,6 +345,8 @@ class ReportContext:
             "dialogs": self.dialogs,
             "notifications": self.notifications,
             "wait_records": self.wait_records,
+            "mutation_records": self.mutation_records,
+            "unique_hints": self.unique_hints,
             "soft_fails": self.soft_fails,
             "warnings": self.warnings,
             "errors": self.errors,
@@ -461,6 +474,8 @@ class ReportContext:
             self._details_block("Dialogs", _format_json(self.dialogs)),
             self._details_block("Notifications", _format_json(self.notifications)),
             self._details_block("Wait Records", _format_json(self.wait_records)),
+            self._details_block("Mutation Records", _format_json(self.mutation_records)),
+            self._details_block("Unique Hints", _format_json(self.unique_hints)),
         ]
         if self.warnings:
             parts.append(self._details_block("Warnings", _format_json(self.warnings)))

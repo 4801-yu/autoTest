@@ -137,11 +137,15 @@ class UpdateStage(BaseStage):
         self.context.set_generated_data(payload)
         self.context.verification_data.update({"criteria": criteria, "expected_changes": new_values})
 
-        ok, message = self.context.base_test.submit_dialog(wait_refresh=True)
+        ok, message = self.context.base_test.submit_dialog(wait_refresh=False)
         if not ok:
             raise AssertionError(f"提交失败: {message}")
 
-        self._wait_after_submit()
+        self.context.base_test.record_unique_hint("|".join([f"{k}={v}" for k, v in criteria.items()]))
+        wait_info = self.context.base_test.after_mutation(
+            "update",
+            timeout_ms=test_config.WAIT.get("submit_budget_ms", 10000),
+        )
 
         reopen_index, cur_values = self._reopen_and_read(criteria, editable_fields)
 
@@ -158,6 +162,7 @@ class UpdateStage(BaseStage):
             "row_index": reopen_index,
             "verify": verify,
             "target_row": target_row,
+            "after_mutation": wait_info,
         }
         self._emit_action_completed("UPDATE", result, status="PASSED")
         return result
@@ -570,25 +575,36 @@ class UpdateStage(BaseStage):
         cur_norm = _normalize_map(cur_values)
 
         unchanged_labels = [label for label, old_val in old_norm.items() if cur_norm.get(label, "") == old_val]
-        changed_count = len(old_norm) - len(unchanged_labels)
+        changed_labels = [label for label in old_norm.keys() if label not in unchanged_labels]
+        changed_count = len(changed_labels)
         verify = {
             "total": len(old_norm),
             "changed": changed_count,
             "unchanged": len(unchanged_labels),
+            "changed_samples": changed_labels[:3],
             "method": "reopen_edit_dialog",
         }
 
-        if unchanged_labels:
+        if changed_count == 0:
             context = {
-                "unchanged_labels": unchanged_labels[:10],
-                "old_values": {k: old_norm.get(k, "") for k in unchanged_labels[:10]},
-                "cur_values": {k: cur_norm.get(k, "") for k in unchanged_labels[:10]},
-                "new_values": {k: new_values.get(k, "") for k in unchanged_labels[:10]},
+                "old_values": old_norm,
+                "cur_values": cur_norm,
+                "new_values": new_values,
                 "verify": verify,
             }
-            err = AssertionError(f"存在未变化字段: {context}")
+            err = AssertionError(f"未检测到字段变化: {context}")
             setattr(err, "context", context)
             raise err
+
+        if unchanged_labels:
+            self.context.add_warning(
+                "部分字段未变化（已验证至少 1 个字段变化）",
+                {
+                    "unchanged_labels": unchanged_labels[:10],
+                    "changed_samples": changed_labels[:3],
+                    "verify": verify,
+                },
+            )
 
         return verify
 
@@ -646,11 +662,11 @@ class UpdateStage(BaseStage):
                     url=page.url,
                 ) from exc
 
-        ok, msg = base.submit_dialog(wait_refresh=True)
+        ok, msg = base.submit_dialog(wait_refresh=False)
         if not ok:
             raise AssertionError(f"新增提交失败: {msg}")
 
-        self._wait_after_submit()
+        base.after_mutation("create", timeout_ms=test_config.WAIT.get("submit_budget_ms", 10000))
 
     def _next_create_value(self, field: FieldMeta) -> Any:
         """

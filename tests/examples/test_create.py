@@ -33,15 +33,12 @@ class TestCreate(BaseTest):
                 return self._crud_result("create", "skip", "未找到新增按钮", {})
 
             create_btn.click()
-            self.page.wait_for_timeout(100)
-
             try:
-                self.waiter.dialog_ready(timeout_ms=10000)
+                self.dialog_utils.wait_dialog_open()
             except Exception:
                 create_btn.click()
-                self.page.wait_for_timeout(100)
                 try:
-                    self.waiter.dialog_ready(timeout_ms=5000)
+                    self.dialog_utils.wait_dialog_open()
                 except Exception:
                     return self._crud_result("create", "skip", "点击新增后未弹出表单", {})
 
@@ -57,29 +54,31 @@ class TestCreate(BaseTest):
 
             if not filled_data:
                 self.dialog_utils.close(root=dialog)
-                self.page.wait_for_timeout(500)
                 continue
 
-            submit_success, submit_msg = self._submit_dialog()
+            submit_success, submit_msg = self.submit_dialog(wait_refresh=False)
             if not submit_success:
                 self.dialog_utils.close(root=dialog)
-                self.page.wait_for_timeout(500)
                 if attempt < retries - 1:
                     continue
                 return self._crud_result("create", "failed", submit_msg, {"filled_data": filled_data})
 
+            criteria = {k: str(v) for k, v in list(filled_data.items())[:2]}
+            self.record_unique_hint("|".join([f"{k}={v}" for k, v in criteria.items()]))
+            wait_info = self.after_mutation("create", timeout_ms=test_config.WAIT.get("submit_budget_ms", 10000))
+
             verify_msg = "跳过验证"
             if test_config.CRUD_TEST.get("data_verification", True):
-                verify_msg = "数据验证成功" if self._has_table_data() else "表格中无数据"
+                row_match = self.table_utils.find_row(criteria, contains=True)
+                verify_msg = "数据验证成功" if row_match is not None else "表格中无数据"
 
             result = self._crud_result(
                 "create",
                 "success",
                 f"新增成功 - {submit_msg}，{verify_msg}",
-                {"filled_data": filled_data},
+                {"filled_data": filled_data, "after_mutation": wait_info},
             )
             self._save_crud_result(result, "crud_create_result.json")
             return result
 
         return self._crud_result("create", "failed", f"新增操作重试 {retries} 次均失败", {})
-
