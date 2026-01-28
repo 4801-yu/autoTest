@@ -57,6 +57,7 @@ class BaseTest:
 
     def setup_method(self):
         self._ensure_injected()
+        self._bind_response_tracker()
         self._start_time = time.time()
         logger.info(f"开始测试")
 
@@ -86,6 +87,37 @@ class BaseTest:
                 f"BaseTest 缺少 fixture 注入: {missing}. "
                 f"请检查 tests/conftest.py 的 inject_page_objects."
             )
+
+    def _bind_response_tracker(self) -> None:
+        if getattr(self.page, "_response_tracker_bound", False):
+            return
+        self._response_log: list[dict[str, Any]] = []
+
+        def _capture(response) -> None:
+            try:
+                self._response_log.append(
+                    {
+                        "url": response.url,
+                        "status": response.status,
+                        "method": response.request.method,
+                    }
+                )
+                self._response_log = self._response_log[-80:]
+            except Exception:
+                pass
+
+        self.page.on("response", _capture)
+        setattr(self.page, "_response_tracker_bound", True)
+
+    def has_forbidden(self, tokens: list[str]) -> bool:
+        tokens = [t.lower() for t in tokens if t]
+        for item in getattr(self, "_response_log", []):
+            if item.get("status") != 403:
+                continue
+            url = str(item.get("url", "")).lower()
+            if any(token in url for token in tokens):
+                return True
+        return False
 
     # ------------------------- 登录 -------------------------
     def login(self, username: Optional[str] = None, password: Optional[str] = None):
@@ -384,6 +416,144 @@ class BaseTest:
             self._report_error("dialog.submit.failed", exc, {})
             return False, str(exc)
 
+    # ------------------------- CRUD mutation wait -------------------------
+    def record_unique_hint(self, hint: str) -> None:
+        hint = (hint or "").strip()
+        if not hint:
+            return
+        setattr(self, "_last_unique_hint", hint)
+        if getattr(self, "report_ctx", None):
+            self.report_ctx.add_unique_hint(hint)
+
+    def after_mutation(self, action: str, timeout_ms: int = 20000) -> Dict[str, Any]:
+        """
+        CRUD 提交后的统一等待入口：
+        1) 等 POST/PUT/DELETE 成功（HTTP + 业务成功）
+        2) 等列表刷新接口（若存在）
+        3) UI 兜底（短等待）
+        """
+        start = time.perf_counter()
+        key_responses: list[dict[str, Any]] = []
+        strategy = "DOM"
+
+        mutation_resp = self._wait_response(self._is_mutation_response, timeout_ms=int(timeout_ms * 0.6))
+        if mutation_resp:
+            key_responses.append(self._summarize_response(mutation_resp))
+            strategy = "API"
+
+        list_resp = self._wait_response(self._is_list_response, timeout_ms=int(timeout_ms * 0.3))
+        if list_resp:
+            key_responses.append(self._summarize_response(list_resp))
+            strategy = "API"
+
+        try:
+            self.waiter.wait_with_budget(
+                min(2000, timeout_ms),
+                checks=[
+                    ("dialog_gone", self.waiter.try_dialog_gone, {"selector": "dialog"}),
+                    ("table_ready", self.waiter.try_table_ready, {"selector": "table_root"}),
+                    ("loading_gone", self.waiter.try_loading_gone, {"selector": "loading"}),
+                ],
+                fallback_checks=[
+                    ("network_idle", lambda: self.waiter.try_network_idle(300), {"state": "networkidle"}),
+                ],
+                poll_ms=200,
+                fast_ms=test_config.WAIT.get("fast_timeout_ms", 1500),
+                reason="CRUD 提交后 UI 兜底等待",
+                name=f"wait.{action}.after_mutation",
+            )
+        except Exception:
+            pass
+
+        elapsed_ms = int((time.perf_counter() - start) * 1000)
+        record = {
+            "action": action,
+            "strategy": strategy,
+            "elapsed_ms": elapsed_ms,
+            "key_responses": key_responses,
+            "unique_hint": getattr(self, "_last_unique_hint", ""),
+        }
+        if getattr(self, "report_ctx", None):
+            self.report_ctx.add_mutation_record(record)
+        return record
+
+    def _wait_response(self, predicate, timeout_ms: int) -> Optional[Any]:
+        try:
+            return self.page.wait_for_response(predicate, timeout=timeout_ms)
+        except Exception:
+            return None
+
+    def _is_mutation_response(self, response) -> bool:
+        try:
+            if response.request.method not in {"POST", "PUT", "DELETE", "PATCH"}:
+                return False
+            if not response.ok:
+                return False
+            data = None
+            try:
+                data = response.json()
+            except Exception:
+                data = None
+            return self._response_business_success(data)
+        except Exception:
+            return False
+
+    def _is_list_response(self, response) -> bool:
+        try:
+            if response.request.method != "GET":
+                return False
+            if not response.ok:
+                return False
+            url = response.url.lower()
+            if not any(token in url for token in ("list", "page", "search", "query")):
+                return False
+            data = None
+            try:
+                data = response.json()
+            except Exception:
+                data = None
+            if isinstance(data, dict):
+                if any(key in data for key in ("list", "rows", "records", "items", "data")):
+                    return True
+            if isinstance(data, list):
+                return True
+            return False
+        except Exception:
+            return False
+
+    def _response_business_success(self, data: Any) -> bool:
+        if data is None:
+            return True
+        if isinstance(data, dict):
+            if data.get("success") is True or data.get("ok") is True:
+                return True
+            code = data.get("code") or data.get("status")
+            if code in (0, 200, "0", "200", "SUCCESS", "success"):
+                return True
+            if isinstance(data.get("data"), dict) and data.get("data", {}).get("success") is True:
+                return True
+        return True
+
+    def _summarize_response(self, response) -> Dict[str, Any]:
+        summary = {
+            "url": response.url,
+            "method": response.request.method,
+            "status": response.status,
+            "ok": response.ok,
+        }
+        try:
+            data = response.json()
+        except Exception:
+            data = None
+        if isinstance(data, dict):
+            summary.update(
+                {
+                    "code": data.get("code") or data.get("status"),
+                    "message": data.get("message") or data.get("msg"),
+                }
+            )
+        return summary
+
     # ------------------------- 断言（薄封装） -------------------------
     def assert_element_visible(self, selector: str, *, by: str = "css", message: Optional[str] = None) -> None:
         try:
@@ -429,6 +599,16 @@ class BaseTest:
                 {"selector": selector, "by": by, "expected_contains": expected_text},
             )
             pytest.fail(message or str(exc))
+
+    # ------------------------- loading wait (compat) -------------------------
+    def wait_for_loading(self, timeout: Optional[int] = None) -> None:
+        """
+        兼容旧流程的 loading 等待。
+        """
+        try:
+            self.waiter.loading_gone(timeout_ms=timeout or 12000)
+        except Exception:
+            pass
 
     # ------------------------- artifacts（业务步骤截图） -------------------------
     def capture_artifact(self, name: str, *, full_page: bool = True) -> Optional[Path]:

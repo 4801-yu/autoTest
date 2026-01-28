@@ -41,7 +41,7 @@ class QueryFlow:
             filled[key] = value
         assert filled, "表单填充失败：未填入任何字段"
 
-        ok, msg = self.base_test._submit_dialog()
+        ok, msg = self.base_test.submit_dialog(wait_refresh=False)
         assert ok, msg
 
         self.base_test.wait_for_loading(timeout=12000)

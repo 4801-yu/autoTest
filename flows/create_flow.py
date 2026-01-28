@@ -47,8 +47,7 @@ class CreateFlow:
             self.base_test.dialog_utils.confirm()
         except Exception:
             pass
-        self.base_test.wait_for_loading(timeout=12000)
-        self.base_test.table_utils.waiter.table_ready(timeout_ms=12000)
+        self.base_test.after_mutation("delete", timeout_ms=12000)
         assert self.base_test.table_utils.find_row(criteria) is None, "清理失败：删除后仍存在"
 
     def run(self, case_data: Dict[str, Any]) -> Dict[str, Any]:
@@ -67,19 +66,20 @@ class CreateFlow:
             filled = self._fill_dialog(dialog, form_data, case_data)
             assert filled, "表单填充失败：未填入任何字段"
 
-            ok, msg = self.base_test._submit_dialog()
+            ok, msg = self.base_test.submit_dialog(wait_refresh=False)
             assert ok, msg
 
-            self.base_test.wait_for_loading(timeout=12000)
-            self.base_test.table_utils.waiter.table_ready(timeout_ms=12000)
-
             created_criteria = self.data_factory.pick_criteria(filled)
+            self.base_test.record_unique_hint("|".join([f"{k}={v}" for k, v in created_criteria.items()]))
+            wait_info = self.base_test.after_mutation("create", timeout_ms=12000)
+
             row_index = self.base_test.table_utils.find_row(created_criteria)
             assert row_index is not None, f"新增后未找到行: {created_criteria}"
 
             result = self.base_test._crud_result("create", "success", "创建成功", {
                 "criteria": created_criteria,
                 "filled": filled,
+                "after_mutation": wait_info,
             })
             return result
 

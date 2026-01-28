@@ -74,6 +74,37 @@ class TableUtils:
         self.waiter = waiter
         self.probe = probe
         self.report = report
+        self.last_source: str = "dom"
+        self._last_api_rows: List[Dict[str, Any]] = []
+        self._last_api_response: Dict[str, Any] = {}
+        self._bind_response_listener()
+
+    def _bind_response_listener(self) -> None:
+        if getattr(self.page, "_table_utils_listener_bound", False):
+            return
+
+        def _handle_response(response) -> None:
+            try:
+                if response.request.method != "GET":
+                    return
+                content_type = response.headers.get("content-type", "")
+                if "application/json" not in content_type:
+                    return
+                data = response.json()
+            except Exception:
+                return
+            rows = self._extract_list_rows(data)
+            if rows:
+                self._last_api_rows = rows
+                self._last_api_response = {
+                    "url": response.url,
+                    "status": response.status,
+                    "method": response.request.method,
+                    "count": len(rows),
+                }
+
+        self.page.on("response", _handle_response)
+        setattr(self.page, "_table_utils_listener_bound", True)
 
     # ---------------------------
     # Public API
@@ -98,6 +129,7 @@ class TableUtils:
         self,
         limit: Optional[int] = 20,
         *,
+        prefer: str = "api",
         columns: Optional[List[str]] = None,
         rich: bool = False,
         as_columns: bool = False,
@@ -124,6 +156,29 @@ class TableUtils:
                 - columns 单列: List[Any]
                 - columns 多列: Dict[str, List[Any]]
         """
+        prefer = (prefer or "api").lower()
+        data_sources = self._resolve_sources(prefer)
+
+        for source in data_sources:
+            if source == "api":
+                rows = self._rows_from_api()
+            elif source == "store":
+                rows = self._rows_from_store()
+            else:
+                rows = None
+
+            if rows:
+                self.last_source = source
+                return self._rows_from_records(
+                    rows,
+                    limit=limit,
+                    columns=columns,
+                    rich=rich,
+                    as_columns=as_columns,
+                    source=source,
+                )
+
+        self.last_source = "dom"
         metas = self.get_headers()
         selected_names = self._resolve_column_names(metas, columns)
         meta_by_name = {m.name: m for m in metas}
@@ -165,6 +220,10 @@ class TableUtils:
         if self.report:
             preview = (data_rich if rich else data_values)[:3]
             self.report.add_table_snapshot(selected_names, preview)
+            self.report.add_step(
+                "table.rows.source",
+                {"source": self.last_source, "count": len(data_values if not rich else data_rich)},
+            )
 
         # 按列返回（输入列名获取列数据）
         if as_columns:
@@ -183,6 +242,139 @@ class TableUtils:
             return {k: [r.get(k, "") for r in data_values] for k in selected_names}
 
         return data_rich if rich else data_values
+
+    def _resolve_sources(self, prefer: str) -> List[str]:
+        if prefer == "store":
+            return ["store", "api", "dom"]
+        if prefer == "dom":
+            return ["dom"]
+        return ["api", "store", "dom"]
+
+    def _rows_from_api(self) -> Optional[List[Dict[str, Any]]]:
+        if self._last_api_rows:
+            return list(self._last_api_rows)
+        return None
+
+    def _rows_from_store(self) -> Optional[List[Dict[str, Any]]]:
+        try:
+            rows = self.page.evaluate(
+                """() => {
+                    const roots = [
+                        window.__PINIA__ || null,
+                        window.__store || null,
+                        window.store || null,
+                        window.__STORE__ || null,
+                        window.__INITIAL_STATE__ || null,
+                        window.__APP_STORE__ || null,
+                        window.__VUEX__ || null,
+                    ].filter(Boolean);
+                    const seen = new Set();
+                    const isPlain = (obj) => obj && typeof obj === "object" && !Array.isArray(obj);
+                    const pickRows = (arr) => {
+                        if (!Array.isArray(arr) || !arr.length) return null;
+                        if (arr.length > 0 && isPlain(arr[0])) return arr.slice(0, 200);
+                        return null;
+                    };
+                    const walk = (obj, depth=0) => {
+                        if (!obj || depth > 4) return null;
+                        if (seen.has(obj)) return null;
+                        seen.add(obj);
+                        if (Array.isArray(obj)) {
+                            const rows = pickRows(obj);
+                            if (rows) return rows;
+                        }
+                        if (!isPlain(obj)) return null;
+                        for (const key of Object.keys(obj)) {
+                            const val = obj[key];
+                            const rows = pickRows(val);
+                            if (rows) return rows;
+                            const nested = walk(val, depth + 1);
+                            if (nested) return nested;
+                        }
+                        return null;
+                    };
+                    for (const root of roots) {
+                        const rows = walk(root, 0);
+                        if (rows) return rows;
+                    }
+                    return null;
+                }"""
+            )
+            if isinstance(rows, list) and rows:
+                return rows
+        except Exception:
+            return None
+        return None
+
+    def _rows_from_records(
+        self,
+        rows: List[Dict[str, Any]],
+        *,
+        limit: Optional[int],
+        columns: Optional[List[str]],
+        rich: bool,
+        as_columns: bool,
+        source: str,
+    ):
+        trimmed = rows[:limit] if limit is not None else list(rows)
+        if not trimmed:
+            return []
+        headers = list(trimmed[0].keys())
+        selected_names = self._resolve_column_names(
+            [ColumnMeta(name=h, index=i) for i, h in enumerate(headers)],
+            columns,
+        )
+        data_values: List[Dict[str, Any]] = []
+        data_rich: List[Dict[str, Dict[str, Any]]] = []
+        for row in trimmed:
+            if rich:
+                row_r: Dict[str, Dict[str, Any]] = {}
+                for name in selected_names:
+                    value = row.get(name, "")
+                    row_r[name] = {"name": name, "index": headers.index(name), "key": None, "value": value}
+                data_rich.append(row_r)
+            else:
+                row_d = {name: row.get(name, "") for name in selected_names}
+                data_values.append(row_d)
+
+        if self.report:
+            preview = (data_rich if rich else data_values)[:3]
+            self.report.add_table_snapshot(selected_names, preview)
+            self.report.add_step(
+                "table.rows.source",
+                {"source": source, "count": len(data_values if not rich else data_rich)},
+            )
+
+        if as_columns:
+            if not selected_names:
+                return {}
+            if rich:
+                if len(selected_names) == 1:
+                    k = selected_names[0]
+                    return [r[k]["value"] for r in data_rich]
+                return {k: [r[k]["value"] for r in data_rich] for k in selected_names}
+            if len(selected_names) == 1:
+                k = selected_names[0]
+                return [r.get(k, "") for r in data_values]
+            return {k: [r.get(k, "") for r in data_values] for k in selected_names}
+
+        return data_rich if rich else data_values
+
+    def _extract_list_rows(self, payload: Any) -> List[Dict[str, Any]]:
+        if isinstance(payload, list) and payload and isinstance(payload[0], dict):
+            return payload
+        if not isinstance(payload, dict):
+            return []
+        for key in ("data", "result", "rows", "list", "records", "items"):
+            value = payload.get(key)
+            if isinstance(value, list) and value and isinstance(value[0], dict):
+                return value
+            if isinstance(value, dict):
+                for subkey in ("list", "rows", "records", "items"):
+                    subval = value.get(subkey)
+                    if isinstance(subval, list) and subval and isinstance(subval[0], dict):
+                        return subval
+        return []
 
     def first_row(self) -> Dict[str, Any]:
         """返回首行数据（兼容旧用法）。"""

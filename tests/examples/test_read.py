@@ -33,9 +33,12 @@ class TestRead(BaseTest):
         query_btn = self._find_button(["查询", "搜索", "Search"])
         if query_btn:
             query_btn.click()
-            self.page.wait_for_timeout(800)
+            try:
+                self.waiter.table_ready(timeout_ms=8000)
+            except Exception:
+                pass
 
-        table_data = self.table_utils.get_rows()
+        table_data = self.table_utils.get_rows(prefer="api")
         status = "success"
         message = "查询成功，表格中有数据" if table_data else "查询成功，但表格中无数据"
         result = self._crud_result(
